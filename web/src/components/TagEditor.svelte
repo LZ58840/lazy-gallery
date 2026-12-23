@@ -22,12 +22,14 @@
   let busy = $state(false)
   let input: TagInput
   const loading = $derived(item.id !== id)
+  // An error can come when the user is already at another item. It then still names its own one.
+  const names = new Map<number, string>()
+  $effect(() => void names.set(item.id, item.name))
 
   export const focus = () => input.focus()
 
   async function setTag(name: string, on: boolean) {
     const target = on ? id : item.id
-    const label = item.id === target ? item.name : 'the next item'
     const show = (on: boolean) => {
       if (item.id !== target) return
       tags = tags.filter((tag) => tagKey(tag) !== tagKey(name))
@@ -43,6 +45,7 @@
       void refreshStatus()
     } catch (reason) {
       show(!on)
+      const label = names.get(target) ?? (id === target ? 'the next item' : 'another item')
       problem = `“${name}” was not ${on ? 'added to' : 'removed from'} ${label}. ${errorText(reason)}`
     }
   }
@@ -62,7 +65,7 @@
       choosing = false
       void refreshStatus()
     } catch (reason) {
-      problem = errorText(reason)
+      problem = `The albums of ${names.get(target)} were not changed. ${errorText(reason)}`
     } finally {
       busy = false
     }
@@ -88,7 +91,7 @@
 </script>
 
 <section aria-label="Tags and albums">
-  <TagInput label="Add a tag" exclude={tags} allowNew bind:this={input} onpick={(name) => setTag(name, true)} {onleave} />
+  <TagInput label="Add a tag" exclude={loading ? [] : tags} allowNew bind:this={input} onpick={(name) => setTag(name, true)} {onleave} />
   <p class={{ 'visually-hidden': !loading }} role="status">{said}</p>
   {#if tags.length}
     <ul class={["chips", { loading }]} aria-label="Tags">
@@ -124,6 +127,7 @@
   <button
     class="button album"
     type="button"
+    aria-disabled={loading}
     onclick={() => {
       if (loading) return
       problem = ''

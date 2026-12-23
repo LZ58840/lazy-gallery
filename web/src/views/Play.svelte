@@ -45,6 +45,7 @@
   let active = $state(true)
   let idle: ReturnType<typeof setTimeout> | undefined
   let pointer = ''
+  let wasActive = false // the controls were visible when the pointer came down
 
   const seconds = $derived.by(() => {
     const chosen = readNumber($route.search, 'seconds')
@@ -239,7 +240,8 @@
   }
 
   function onclick() {
-    if (pointer !== 'mouse' && active) active = false
+    // Not `active`: a tap can also move the focus, and this shows the controls before the click.
+    if (pointer !== 'mouse' && wasActive) active = false
     else wake()
   }
 
@@ -265,7 +267,14 @@
   {@attach takeFocus}
 >
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="stage" onpointerdown={(event) => (pointer = event.pointerType)} {onclick}>
+  <div
+    class="stage"
+    onpointerdown={(event) => {
+      pointer = event.pointerType
+      wasActive = active
+    }}
+    {onclick}
+  >
     <!-- One element for the whole show, so that it keeps the permission to play with sound. -->
     <!-- svelte-ignore a11y_media_has_caption -->
     <video

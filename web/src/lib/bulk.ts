@@ -17,6 +17,7 @@ export const work = writable<(Job & { done: number; failure: string }) | null>(n
 /** The last result, or why something failed. */
 export const said = writable('')
 
+let last: Promise<unknown> = Promise.resolve()
 let left: (ids: number[]) => void
 let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -26,12 +27,19 @@ export function say(text: string): void {
   if (text) timer = setTimeout(() => said.set(''), 6000)
 }
 
-/** Returns the ids that are not changed when the user stops it after a failure. */
+/**
+ * Returns the ids that are not changed when the user stops it after a failure.
+ * It waits for the change before it, also while the user decides about a failure of that one.
+ */
 export function start(job: Job): Promise<number[]> {
-  say('')
-  work.set({ ...job, done: 0, failure: '' })
-  void run()
-  return new Promise((done) => (left = done))
+  const result = last.then(() => {
+    say('')
+    work.set({ ...job, done: 0, failure: '' })
+    void run()
+    return new Promise<number[]>((done) => (left = done))
+  })
+  last = result
+  return result
 }
 
 export async function run(): Promise<void> {

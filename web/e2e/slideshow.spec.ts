@@ -314,3 +314,22 @@ test('a wrong address still gives a show', async ({ page, gallery }) => {
   await page.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(page).toHaveURL(`${gallery.url}/?tag=nothing`)
 })
+
+test.describe('with touch', () => {
+  test.use({ hasTouch: true })
+  test('a tap on the picture after a tap on a button shows the controls', async ({ page, gallery }) => {
+    gallery.photos('one', 2)
+    await gallery.add('one')
+    await page.goto(`${gallery.url}/play?seconds=60`)
+    const footer = show(page).locator('footer')
+    const opacity = () => footer.evaluate((node) => getComputedStyle(node).opacity)
+    await page.getByRole('button', { name: 'Pause' }).tap()
+    await page.getByRole('button', { name: 'Continue' }).tap()
+    await expect.poll(opacity).toBe('0')
+    const { width, height } = page.viewportSize()!
+    await page.touchscreen.tap(width / 2, height / 2)
+    await expect.poll(opacity).toBe('1')
+    await page.touchscreen.tap(width / 2, height / 2)
+    await expect.poll(opacity, { timeout: 1500 }).toBe('0')
+  })
+})

@@ -39,7 +39,7 @@
     return $albums?.find(({ id, kind }) => id === Number(shown) && kind === 'manual')
   })
   const items = $derived(plural(selected.size, 'item'))
-  const busy = $derived($work !== null || found !== null)
+  const busy = $derived($work !== null || found !== null || naming)
 
   $effect(() => {
     void search
@@ -137,7 +137,7 @@
 
 <svelte:window {onkeydown} />
 
-{#if !covered && (selected.size || busy || $said)}
+{#if !covered && (selected.size || $work || found !== null || $said)}
   <section class="bottom-bar" aria-label="Selection">
     {#if !$work && (selected.size || found !== null)}
       <div class="actions">

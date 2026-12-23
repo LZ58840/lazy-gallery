@@ -41,7 +41,8 @@
 
   function onkeydown(event: KeyboardEvent) {
     // An input method uses these keys itself, and the page must not take them.
-    if (event.isComposing) return event.stopPropagation()
+    // Safari ends the composition before the key that ends it, and marks this key only with the code 229.
+    if (event.isComposing || event.keyCode === 229) return event.stopPropagation()
     const { key } = event
     // In the empty field, the arrow keys to the sides belong to the page: the viewer goes to the next item.
     if (!text && (key === 'ArrowLeft' || key === 'ArrowRight')) return

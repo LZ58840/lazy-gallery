@@ -131,11 +131,15 @@ test('keys that an input method uses do not reach the viewer', async ({ page, ga
   await expect(picture(page, '0000.jpg')).toBeVisible()
   await page.keyboard.press('t')
   await expect(field(page)).toBeFocused()
-  for (const key of ['ArrowRight', 'i', 'Escape']) {
-    await field(page).evaluate(
-      (node, key) => node.dispatchEvent(new KeyboardEvent('keydown', { key, isComposing: true, bubbles: true, cancelable: true })),
-      key,
-    )
+  // Safari marks the key that ends the composition only with the code 229.
+  for (const mark of [{ isComposing: true }, { keyCode: 229 }]) {
+    for (const key of ['ArrowRight', 'i', 'Escape']) {
+      await field(page).evaluate(
+        (node, init) => node.dispatchEvent(new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true })),
+        { key, ...mark },
+      )
+      await expect(field(page)).toBeVisible({ timeout: 2000 })
+    }
   }
   await page.waitForTimeout(200)
   await expect(picture(page, '0000.jpg')).toBeVisible()
