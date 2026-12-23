@@ -21,7 +21,7 @@ for (const [name, width, height] of [
   test(`every view fits a ${name}`, async ({ page, gallery }) => {
     const long = `${'a_very_long_name_without_spaces_'.repeat(5)}.jpg`
     gallery.photos('one', 40)
-    gallery.photo(`one/${'folder/'.repeat(12)}${long}`, '2025-01-01T12:00:00Z')
+    gallery.photo(`one/${'folder/'.repeat(12)}${long}`, '2025-09-01T12:00:00Z') // the longest name of a month
     await gallery.add('one', 'A source folder with quite a long name')
     const tag = 'a tag with a very long name '.repeat(3).trim()
     const item_ids = [await gallery.id(long)]
@@ -33,9 +33,17 @@ for (const [name, width, height] of [
       expect(await small(page)).toEqual([])
     }
 
+    // The month and the number of items take at most one line each.
+    const countFits = async () => {
+      const place = page.getByRole('region', { name: 'Filters' }).getByRole('paragraph')
+      await expect(place).toContainText(/September 2025\s*\d+ items?/)
+      expect((await place.boundingBox())!.height).toBeLessThan(45)
+    }
+
     await page.goto(gallery.url)
     await expect(tiles(page).first()).toBeVisible()
     await fits()
+    await countFits()
     // The cells fill the width.
     const cells = (await page.locator('.cells').boundingBox())!
     expect(cells.x).toBe(0)
@@ -54,6 +62,7 @@ for (const [name, width, height] of [
     await tiles(page).first().click({ modifiers: ['ControlOrMeta'] })
     await expect(page.getByRole('button', { name: /^Remove/ }).last()).toBeVisible()
     await fits()
+    await countFits()
     await page.getByRole('region', { name: 'Selection' }).getByRole('button', { name: 'Tags' }).click()
     await expect(page.getByRole('dialog').getByRole('listbox').getByRole('option').first()).toBeVisible()
     await fits()

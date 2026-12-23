@@ -292,6 +292,7 @@
     padding-left: 8px;
     font-variant-numeric: tabular-nums;
     line-height: 1.3;
+    white-space: nowrap;
   }
   .types {
     display: flex;
@@ -309,7 +310,7 @@
     place-items: center;
     min-width: 56px;
     height: 38px;
-    padding: 0 12px;
+    padding: 0 8px;
     border-radius: 6px;
     color: var(--muted);
     cursor: pointer;
@@ -327,7 +328,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    min-width: 80px;
+    min-width: 72px;
     max-width: 180px;
     cursor: pointer;
   }
