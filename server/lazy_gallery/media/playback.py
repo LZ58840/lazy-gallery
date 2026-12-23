@@ -64,6 +64,7 @@ CLOCK_SECONDS = 5  # between two checks of the free space, and of expired sessio
 POLL_SECONDS = 0.05
 HLS_BYTES_PER_SECOND = 1_100_000  # the bitrate ceiling with sound and packaging, 66 MB for each minute
 HLS_BYTES_EXTRA = 2_000_000  # the encoder can go over the ceiling by its buffer
+MAX_SECONDS = 48 * 3600  # more is a damaged length
 REMUX = "video.mp4"
 
 
@@ -122,6 +123,7 @@ class Playback:
         self._players: dict[str, Player] = {}
         self._runs: dict[int, Run] = {}  # waiting or running
         self._run_ids = itertools.count(1)
+        self._measuring = threading.Lock()
         self._stopping = threading.Event()
         self._thread = threading.Thread(target=self._work, name="playback-clock", daemon=True)
 
@@ -145,11 +147,20 @@ class Playback:
         timeline, number = None, 0
         if mode == "hls":
             seconds = seconds or self._measure(source, probe)
-            timeline = Timeline.of(video, Fraction(str(seconds)))
-            number = timeline.segment_at(start_seconds)
+            if not seconds <= MAX_SECONDS:  # also nan
+                raise ApiError(
+                    422,
+                    "unsupported",
+                    "The file says that it is longer than 48 hours. It cannot be converted.",
+                )
             # Another encoder must not continue the segments of this one.
             profile = f"1080p-{self._config.encoder}"
             size = math.ceil(seconds * HLS_BYTES_PER_SECOND) + HLS_BYTES_EXTRA
+            self._cache.check_size(
+                size, grace=not prepare
+            )  # before the timeline, which a long video makes long
+            timeline = Timeline.of(video, Fraction(str(seconds)))
+            number = timeline.segment_at(start_seconds)
         else:
             profile, size = "mp4", math.ceil(source.size * 1.02)
         first = f"{number}.ts" if timeline else REMUX
@@ -194,16 +205,15 @@ class Playback:
 
     def close(self, token: str) -> None:
         with self._lock:
-            player = self._players.pop(token, None)
-            if player is None:
-                return
-            player.closed = True
-            video = player.video
-            # The players of a repackaged file share its run, so it ends with the last of them.
-            last = self._video(video.entry_id) is None
-            for run in list(video.runs):
-                if last or (player.mode == "hls" and run.session is player.session):
-                    self._stop(run)
+            # If an earlier call failed, the player is gone, but its session can be left.
+            if player := self._players.pop(token, None):
+                player.closed = True
+                video = player.video
+                # The players of a repackaged file share its run, so it ends with the last of them.
+                last = self._video(video.entry_id) is None
+                for run in list(video.runs):
+                    if last or (player.mode == "hls" and run.session is player.session):
+                        self._stop(run)
             self._cache.close(token)
 
     def status(self, token: str) -> dict:
@@ -317,12 +327,7 @@ class Playback:
 
     def _check_free_worker(self) -> None:
         if len(self._runs) >= MAX_RUNS:
-            raise ApiError(
-                503,
-                "server_busy",
-                f"The server is busy with {MAX_RUNS} other videos. Try again in a moment.",
-                headers={"Retry-After": "5"},
-            )
+            raise _busy()
 
     def _is_coming(self, entry_id: int, name: str, number: int) -> bool:
         """True if a new player needs no run of its own for its first file."""
@@ -491,10 +496,15 @@ class Playback:
     def _measure(self, source: ItemFile, probe: dict) -> float:
         """The length of a video whose file does not tell it. The item keeps it, so this runs once."""
         video, _ = main_streams(probe)
+        # It reads the whole file and is not a job, so the limit for jobs does not cover it.
+        if not self._measuring.acquire(blocking=False):
+            raise _busy()
         try:
             end = last_time(ffmpeg_input(source.root, source.rel_path), video["index"], self._stopping)
         except (MediaError, OSError) as error:
             raise ApiError(422, "unsupported", "The length of this video cannot be found.") from error
+        finally:
+            self._measuring.release()
         duration_ms = max(1, round((end - _start_time(probe)) * 1000))
         with self._db.write() as connection:
             connection.execute(
@@ -553,6 +563,15 @@ def _start_time(probe: dict) -> float:
 
 def _changed() -> MediaError:
     return MediaError("Its file has changed.")
+
+
+def _busy() -> ApiError:
+    return ApiError(
+        503,
+        "server_busy",
+        "The server is busy with other videos. Try again in a moment.",
+        headers={"Retry-After": "5"},
+    )
 
 
 def _ended() -> ApiError:

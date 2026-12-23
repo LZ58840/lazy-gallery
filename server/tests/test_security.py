@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import urllib.request
+from types import SimpleNamespace
 
 import pytest
 import uvicorn
@@ -278,6 +279,7 @@ def test_every_error_has_one_format(app):
         (client.get("/", headers={"Host": "evil.example"}), 403, "host_not_allowed"),
     ):
         assert answer.status_code == status
+        assert answer.headers.items() >= {name.lower(): value for name, value in HEADERS.items()}.items()
         error = answer.json()["error"]
         assert (error["code"], error.keys()) == (code, {"code", "message"})
         assert "secret" not in answer.text
@@ -606,3 +608,27 @@ def test_source_folder_that_became_a_link_is_not_read(library, tmp_path):
     assert library.rows("SELECT state, state_detail FROM folders") == [
         ("unavailable", "This folder was replaced by a link to another folder.")
     ]
+
+
+def test_extreme_values_are_refused(client):
+    for number in ("9" * 30, "9" * 5000):
+        assert client.patch(f"/api/folders/{number}", json={"name": "x"}).status_code == 422
+        assert client.delete(f"/api/folders/{number}").status_code == 422
+        assert client.get(f"/api/folders/{number}/removal").status_code == 422
+        assert client.post(f"/api/folders/{number}/confirm-empty", json={}).status_code == 422
+    for query in ("tag=\\ud800", "folder=\\ud800", "nothing=\\ud800", "\\ud800=1"):
+        body = f'{{"name": "a", "kind": "query", "query": "{query}"}}'
+        answer = client.post("/api/albums", content=body)
+        assert (answer.status_code, answer.json()["error"]["code"]) == (400, "invalid_album"), query
+
+
+def test_status_counts_a_long_backlog_at_most_once_in_a_second(app, client, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr("lazy_gallery.jobs.time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr("lazy_gallery.jobs.LONG_BACKLOG", 2)
+    for number, later, seen in ((1, 0, 1), (2, 0, 2), (3, 0.9, 2), (4, 0.2, 4)):
+        with app.state.db.write() as connection:
+            app.state.jobs.enqueue(connection, "thumb", f"thumb:{number}:1")
+        clock[0] += later
+        jobs = client.get("/api/status").json()["jobs"]
+        assert jobs == {"thumb": {"queued": seen, "running": 0, "failed": 0}}

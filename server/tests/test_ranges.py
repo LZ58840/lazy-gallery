@@ -164,3 +164,9 @@ def test_client_that_leaves_stops_the_reading(tmp_path):
     assert slow.file.closed
     assert slow.reads < 50
     assert threading.get_ident() not in threads
+
+
+def test_long_if_none_match_is_fast(served):
+    started = time.monotonic()
+    assert get(served[0], If_None_Match="a" + " " * 60_000 + "a").status_code == 200
+    assert time.monotonic() - started < 1

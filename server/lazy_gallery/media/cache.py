@@ -163,14 +163,18 @@ class Cache:
             session = self._sessions.pop(token, None)
             if session is None or session.entry_id in self._live():
                 return
-            with self._db.write() as connection:
-                # A part of a repackaged file has no use. The parts of a transcode are segments.
-                connection.execute(
-                    """UPDATE cache_entries SET reserved_bytes = 0, last_watched_at = ?,
-                         state = CASE WHEN state = 'partial' AND kind = 'remux' THEN 'deleting' ELSE state END
-                       WHERE id = ?""",
-                    (self._time(session.seen), session.entry_id),
-                )
+            try:
+                with self._db.write() as connection:
+                    # A part of a repackaged file has no use. The parts of a transcode are segments.
+                    connection.execute(
+                        """UPDATE cache_entries SET reserved_bytes = 0, last_watched_at = ?, state =
+                             CASE WHEN state = 'partial' AND kind = 'remux' THEN 'deleting' ELSE state END
+                           WHERE id = ?""",
+                        (self._time(session.seen), session.entry_id),
+                    )
+            except Exception:
+                self._sessions[token] = session  # so that it can be closed again
+                raise
             self._trim()
 
     # Space
@@ -213,6 +217,19 @@ class Cache:
             if free < MIN_FREE:
                 raise _disk_full()
 
+    def check_size(self, size: int, *, grace: bool) -> None:
+        """Refuses what can never fit."""
+        if size > self._ceiling(grace):
+            raise ApiError(
+                507,
+                "video_too_large",
+                "This video is too large for the cache. To play it, raise cache_limit_gb or cache_grace_gb "
+                "in config.toml and restart the server.",
+            )
+
+    def _ceiling(self, grace: bool) -> int:
+        return self._limit + (self._grace if grace else 0)
+
     def _make_room(self, entry: sqlite3.Row | None, size: int, *, grace: bool) -> None:
         """Removes other entries until this one, or a new one, can grow to the size."""
         self._remove_deleting()
@@ -222,17 +239,11 @@ class Cache:
             return
         entries = self._entries()
         removable = [other for other in self._removable() if entry is None or other["id"] != entry["id"]]
-        ceiling = self._limit + (self._grace if grace else 0)
+        ceiling = self._ceiling(grace)
         used = sum(map(_in_use, entries)) + more
         # The rest of the reservations will still be written, and this one too.
         free = self._free_space() - sum(_in_use(other) - other["bytes"] for other in entries) - more
-        if size > ceiling:
-            raise ApiError(
-                507,
-                "video_too_large",
-                "This video is too large for the cache. To play it, raise cache_limit_gb or cache_grace_gb "
-                "in config.toml and restart the server.",
-            )
+        self.check_size(size, grace=grace)
         if used - sum(map(_in_use, removable)) > ceiling:
             raise _cache_full()
         if free + sum(other["bytes"] for other in removable) < MIN_FREE:

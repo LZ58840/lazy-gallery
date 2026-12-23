@@ -43,7 +43,7 @@ def file_response(
         "ETag": f'"{found.st_mtime_ns:x}-{size:x}"',
         "Last-Modified": formatdate(found.st_mtime, usegmt=True),
     }
-    if headers["ETag"] in re.split(r"\s*,\s*", request_headers.get("if-none-match", "")):
+    if headers["ETag"] in map(str.strip, request_headers.get("if-none-match", "").split(",")):
         file.close()
         return Response(status_code=304, headers=headers)
 

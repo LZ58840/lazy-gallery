@@ -52,6 +52,10 @@ def create(request: Request, new: NewAlbum) -> dict:
         raise ApiError(400, "invalid_album", "A saved query needs a filter, and has no list of items.")
     if new.kind == "manual" and new.query is not None:
         raise ApiError(400, "invalid_album", "An album with a list of items has no filter.")
+    try:
+        (new.query or "").encode()
+    except UnicodeEncodeError:
+        raise ApiError(400, "invalid_album", "The filter contains a character that is not valid.") from None
     stored = None if new.query is None else query.canonical(query.parse(new.query).filter)
     with state.db.write() as connection:
         album_id = connection.execute(

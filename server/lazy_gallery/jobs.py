@@ -43,6 +43,9 @@ log = logging.getLogger(__name__)
 URGENT = 5
 MAX_ATTEMPTS = 3
 STOP_SECONDS = 10
+# To count a backlog of 100,000 items takes tens of milliseconds, and every open page asks for it.
+LONG_BACKLOG = 1000
+COUNT_SECONDS = 1
 
 LANES = {"playback": 3, "media": 4, "disk": 1}  # number of workers
 
@@ -104,6 +107,7 @@ class Jobs:
         self._db = db
         self._handlers: dict[str, Handler] = {}
         self._running: dict[int, Job] = {}
+        self._counts: tuple[float, dict[str, dict[str, int]]] = (float("-inf"), {})
         self._unfinished: set[int] = set()  # their end could not be saved
         self._stopping = threading.Event()
         self._threads: list[threading.Thread] = []
@@ -148,6 +152,22 @@ class Jobs:
             connection.execute("UPDATE jobs SET state = 'cancelled' WHERE id = ?", (row["id"],))
             if job := self._running.get(row["id"]):
                 self._db.after_commit(job.cancelled.set)
+
+    def counts(self, connection: sqlite3.Connection) -> dict[str, dict[str, int]]:
+        """The number of jobs for each kind and state. With a long backlog, it can be a second old."""
+        counted_at, counts = self._counts
+        if time.monotonic() - counted_at < COUNT_SECONDS:
+            return counts
+        counts, total = {}, 0
+        for kind, state, count in connection.execute(
+            """SELECT kind, state, count(*) FROM jobs
+               WHERE state IN ('queued', 'running', 'failed') GROUP BY kind, state"""
+        ):
+            counts.setdefault(kind, {"queued": 0, "running": 0, "failed": 0})[state] = count
+            total += count
+        if total >= LONG_BACKLOG:
+            self._counts = time.monotonic(), counts
+        return counts
 
     def start(self) -> None:
         """Repairs the queue after a stop or a crash, then starts the workers."""

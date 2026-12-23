@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Header, Request
+from fastapi import Path as PathValue
 from pydantic import BaseModel
 
 from ..errors import ApiError
@@ -15,6 +16,8 @@ from ..security import missing_header
 router = APIRouter()
 
 MAX_SUBFOLDERS = 2000
+
+type FolderId = Annotated[int, PathValue(ge=1, lt=2**63)]
 
 
 class NewFolder(BaseModel):
@@ -50,25 +53,25 @@ def add(request: Request, new: NewFolder) -> dict:
 
 
 @router.patch("/api/folders/{folder_id}")
-def edit(request: Request, folder_id: int, change: FolderChange) -> dict:
+def edit(request: Request, folder_id: FolderId, change: FolderChange) -> dict:
     state = request.app.state
     folders.edit_folder(state.db, state.jobs, state.config.home, folder_id, change.name, change.path)
     return _get(request, folder_id)
 
 
 @router.get("/api/folders/{folder_id}/removal")
-def removal(request: Request, folder_id: int) -> dict:
+def removal(request: Request, folder_id: FolderId) -> dict:
     with request.app.state.db.read() as connection:
         return {"hidden": folders.count_hidden(connection, folder_id)}
 
 
 @router.delete("/api/folders/{folder_id}")
-def remove(request: Request, folder_id: int) -> dict:
+def remove(request: Request, folder_id: FolderId) -> dict:
     return {"hidden": folders.remove_folder(request.app.state.db, request.app.state.jobs, folder_id)}
 
 
 @router.post("/api/folders/{folder_id}/confirm-empty")
-def confirm_empty(request: Request, folder_id: int) -> dict:
+def confirm_empty(request: Request, folder_id: FolderId) -> dict:
     return {"job": folders.confirm_empty(request.app.state.db, request.app.state.jobs, folder_id)}
 
 

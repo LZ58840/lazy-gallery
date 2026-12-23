@@ -32,7 +32,7 @@ from .media.cache import Cache
 from .media.playback import Playback
 from .media.thumbs import make_display, make_thumb
 from .schedule import Schedule
-from .security import Security
+from .security import HEADERS, Security
 
 
 class Page(StaticFiles):
@@ -92,7 +92,7 @@ def create_app(config: Config, dist: Path | None = None) -> FastAPI:
 
     # The generated documentation pages load scripts from another website.
     app = FastAPI(lifespan=lifespan, openapi_url=None)
-    add_error_handlers(app)
+    add_error_handlers(app, HEADERS)
     app.state.config = config
     app.state.db = db
     app.state.jobs = jobs

@@ -21,13 +21,6 @@ def status(request: Request) -> dict:
         scan = connection.execute(
             "SELECT state, progress FROM jobs WHERE dedupe_key = 'scan' AND state IN ('queued', 'running')"
         ).fetchone()
-        jobs: dict[str, dict[str, int]] = {}
-        for row in connection.execute(
-            """SELECT kind, state, count(*) AS count FROM jobs
-               WHERE state IN ('queued', 'running', 'failed') GROUP BY kind, state"""
-        ):
-            counts = jobs.setdefault(row["kind"], {"queued": 0, "running": 0, "failed": 0})
-            counts[row["state"]] = row["count"]
         issues = connection.execute(
             """SELECT d.name AS folder, s.rel_path, s.kind, s.detail, s.first_seen_at, s.last_seen_at
                FROM scan_issues s LEFT JOIN folders d ON d.id = s.folder_id ORDER BY s.id DESC LIMIT ?""",
@@ -39,7 +32,7 @@ def status(request: Request) -> dict:
 
         return {
             "scan": dict(scan) if scan else None,
-            "jobs": jobs,
+            "jobs": state.jobs.counts(connection),
             "failed_jobs": _failed_jobs(connection),
             "issues": [dict(issue) for issue in issues],
             "issue_count": count("count(*) FROM scan_issues"),

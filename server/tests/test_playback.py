@@ -8,6 +8,7 @@ import math
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import threading
 import time
@@ -583,3 +584,65 @@ def test_no_process_is_left_after_a_stop(app, client, add_item, fake_ffmpeg):
     app.state.jobs.stop()
     assert not processes(app.state.config.home)
     assert not rows(app.state.db, "SELECT id FROM jobs WHERE state = 'running'")
+
+
+def test_session_ends_although_its_job_could_not_be_cancelled(
+    server, client, add_item, fake_ffmpeg, monkeypatch
+):
+    fake_ffmpeg("sleep 60")
+    player = play(client, add_item(AVI))
+    problems = [sqlite3.OperationalError("database or disk is full")]
+
+    def cancel(connection, key, real=server.jobs.cancel):
+        if problems:
+            raise problems.pop()
+        real(connection, key)
+
+    monkeypatch.setattr(server.jobs, "cancel", cancel)
+    with pytest.raises(sqlite3.OperationalError):
+        server.playback.close(player["token"])
+    server.playback.close(player["token"])  # the clock tries again
+    assert not server.playback._cache._sessions
+    assert rows(server.db, "SELECT reserved_bytes FROM cache_entries") == [{"reserved_bytes": 0}]
+
+
+@pytest.mark.parametrize(
+    ("seconds", "code"),
+    [("5000000000", "unsupported"), ("nan", "unsupported"), ("100000", "video_too_large")],
+)
+def test_false_length_is_refused_before_the_timeline(
+    server, client, add_item, db, monkeypatch, seconds, code
+):
+    item = add_item(AVI)
+    play(client, item)
+    probe = json.loads(rows(db, "SELECT probe_json FROM items")[0]["probe_json"])
+    probe["format"]["duration"] = seconds
+    with db.write() as connection:
+        connection.execute("UPDATE items SET probe_json = ?", (json.dumps(probe),))
+    monkeypatch.setattr(Timeline, "of", lambda *arguments: pytest.fail("made a timeline"))
+    assert play(client, item, expect=507 if code == "video_too_large" else 422)["code"] == code
+
+
+def test_one_length_is_measured_at_a_time(server, client, add_item, db, monkeypatch):
+    item = add_item(AVI)
+    play(client, item)
+    probe = json.loads(rows(db, "SELECT probe_json FROM items")[0]["probe_json"])
+    del probe["format"]["duration"]
+    with db.write() as connection:
+        connection.execute("UPDATE items SET duration_ms = NULL, probe_json = ?", (json.dumps(probe),))
+    started, release = threading.Event(), threading.Event()
+
+    def slow(*arguments):
+        started.set()
+        assert release.wait(10)
+        return 10.0
+
+    monkeypatch.setattr(playback_module, "last_time", slow)
+    with ThreadPoolExecutor() as pool:
+        first = pool.submit(play, client, item)
+        assert started.wait(10)
+        try:
+            assert play(client, item, expect=503)["code"] == "server_busy"
+        finally:
+            release.set()
+        assert first.result()

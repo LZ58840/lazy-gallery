@@ -28,11 +28,12 @@ class ApiError(Exception):
         return JSONResponse({"error": content}, self.status, self.headers)
 
 
-def add_error_handlers(app: FastAPI) -> None:
+def add_error_handlers(app: FastAPI, headers: dict[str, str]) -> None:
+    """headers are for the answer to an unexpected error, which does not pass through any middleware."""
     app.add_exception_handler(ApiError, lambda request, error: error.response())
     app.add_exception_handler(HTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _invalid_request)
-    app.add_exception_handler(Exception, _internal_error)
+    app.add_exception_handler(Exception, lambda request, error: _internal_error(headers))
 
 
 def _http_error(request: Request, error: HTTPException) -> JSONResponse:
@@ -49,6 +50,6 @@ def _invalid_request(request: Request, error: RequestValidationError) -> JSONRes
     return ApiError(422, "invalid_request", message).response()
 
 
-def _internal_error(request: Request, error: Exception) -> JSONResponse:
-    # The server log has the details.
-    return ApiError(500, "internal_error", "The server has a problem. Its log has the details.").response()
+def _internal_error(headers: dict[str, str]) -> JSONResponse:
+    message = "The server has a problem. Its log has the details."
+    return ApiError(500, "internal_error", message, headers=headers).response()

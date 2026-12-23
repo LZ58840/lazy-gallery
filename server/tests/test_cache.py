@@ -321,3 +321,13 @@ def test_restart(small):
         MARKER,
     }
     assert not run.exists()
+
+
+def test_close_that_fails_is_tried_again(small, monkeypatch):
+    session = small.open(10)
+    monkeypatch.setattr(small.db, "write", lambda: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        small.cache.close(session.token)
+    monkeypatch.undo()
+    small.close(session)
+    assert small.in_use() == 0
