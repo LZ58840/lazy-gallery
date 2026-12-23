@@ -1,0 +1,168 @@
+:root {
+  color-scheme: dark;
+  --bg: #101214;
+  --surface: #1a1d20;
+  --raised: #262a2e;
+  --line: #33383d;
+  --control-line: #6d757c;
+  --text: #e8eaeb;
+  --muted: #a0a7ad;
+  --tile: #1e2124;
+  --accent: #5fc0ad;
+  --on-accent: #07211c;
+  --danger: #ff9b8f;
+  --shadow: 0 16px 48px rgb(0 0 0 / 0.5);
+  --radius: 8px;
+  font: 15px/1.45 system-ui, sans-serif;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f7f8f8;
+    --surface: #ffffff;
+    --raised: #e9ecec;
+    --line: #d8dcde;
+    --control-line: #7c858b;
+    --text: #17191b;
+    --muted: #596067;
+    --tile: #e1e5e6;
+    --accent: #146b5c;
+    --on-accent: #ffffff;
+    --danger: #a92b1d;
+    --shadow: 0 16px 48px rgb(20 30 30 / 0.25);
+  }
+}
+
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+html {
+  background: var(--bg);
+  color: var(--text);
+  overflow-y: scroll;
+  /* The grid keeps its place itself when items are added above it. */
+  overflow-anchor: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+body {
+  margin: 0;
+}
+h1,
+h2,
+h3,
+p,
+ul,
+fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+ul {
+  list-style: none;
+}
+h1 {
+  font-size: 1.5rem;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+h2 {
+  font-size: 1.05rem;
+}
+a {
+  color: var(--accent);
+}
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 550;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.button:hover {
+  border-color: var(--control-line);
+}
+.button.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.button.primary:hover {
+  border-color: var(--text);
+}
+.button.danger {
+  color: var(--danger);
+}
+.button.quiet {
+  background: none;
+}
+.button.icon {
+  width: 44px;
+  padding: 0;
+}
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.field {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.muted {
+  color: var(--muted);
+}
+.error {
+  color: var(--danger);
+}
+/* File and folder names can be long and have no spaces. */
+.name {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.page {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 24px 16px 64px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -58,6 +58,7 @@ target(
     name = "build",
     deps = NODE_DEPS + CONFIG + [
         file("index.html"),
+        glob("public/**/*"),
         glob("src/**/*", exclude = ["src/**/*.test.ts"]),
     ],
     tools = ["//tools:node"],
@@ -85,7 +86,22 @@ SPECS = {
         "fixtures": ["direct"],
         "media": True,
     },
+    "escaping": {},
+    "filters": {
+        "fixtures": ["direct"],
+    },
+    "folders": {},
+    "grid": {},
     "layout": {},
+    "playback": {
+        "fixtures": ["direct"],
+        "media": True,
+    },
+    "scan": {},
+    "url": {},
+    "viewer": {
+        "fixtures": ["photos"],
+    },
 }
 
 # The browsers that passed gate G7, and if they play H.264 and AAC.

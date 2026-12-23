@@ -1,0 +1,321 @@
+<script lang="ts">
+  import { MediaQuery } from 'svelte/reactivity'
+  import { getFolderTree, type Order, type SortKey } from '../api'
+  import { countActive, readControls, withoutPair, withSort, withValues } from '../filter'
+  import { formatNumber, plural } from '../lib/format'
+  import { navigate } from '../router'
+  import FolderBrowser from './FolderBrowser.svelte'
+  import Icon from './Icon.svelte'
+  import Modal from './Modal.svelte'
+
+  interface Props {
+    search: string
+    count: number | null
+    /** The month at the top of the grid. */
+    place: string
+    /** The order that the server used. An album can have its own. */
+    sorted: { sort: SortKey; order: Order } | null
+  }
+  let { search, count, place, sorted }: Props = $props()
+
+  const controls = $derived(readControls(search))
+  const active = $derived(countActive(controls))
+  const sort = $derived(
+    `${sorted?.sort ?? controls.sort ?? 'date'} ${sorted?.order ?? controls.order ?? 'desc'}`,
+  )
+  const small = new MediaQuery('max-width: 899px')
+
+  let sheet = $state(false)
+  let choosing = $state(false)
+  let folder = $state<string | null>(null)
+  const id = $props.id()
+
+  const TYPES = [
+    [null, 'All'],
+    ['photo', 'Photos'],
+    ['video', 'Videos'],
+  ] as const
+  const SORTS = [
+    ['date desc', 'Newest first'],
+    ['date asc', 'Oldest first'],
+    ['name asc', 'Name, A to Z'],
+    ['name desc', 'Name, Z to A'],
+  ]
+  const LABELS: Record<string, string> = { album: 'Album', tag: 'Tag', any: 'Any of', not: 'Without' }
+
+  const show = (next: string, replace = false) => next !== search && navigate(`/${next}`, {}, { replace })
+
+  // While the user types a date, each digit can give a new date. All of them make one history entry.
+  let typing = false
+  function setDay(key: 'from' | 'to', input: HTMLInputElement) {
+    if (!input.validity.valid) return
+    show(withValues(search, { [key]: input.value || null }), typing)
+    typing = true
+  }
+
+  function setSort(value: string) {
+    const [key, order] = value.split(' ') as [SortKey, Order]
+    show(withSort(search, key, order))
+  }
+
+  function chooseFolder(value: string | null) {
+    choosing = false
+    show(withValues(search, { folder: value }))
+  }
+</script>
+
+{#snippet fields()}
+  <fieldset class="types">
+    <legend class="visually-hidden">Media type</legend>
+    {#each TYPES as [value, label] (value)}
+      <label>
+        <input
+          class="visually-hidden"
+          type="radio"
+          name="{id}-type"
+          checked={controls.type === value}
+          onchange={() => show(withValues(search, { type: value }))}
+        /><span>{label}</span>
+      </label>
+    {/each}
+  </fieldset>
+  <button
+    class={["field folder", { on: controls.folder }]}
+    type="button"
+    aria-label="Folder: {controls.folder ?? 'all folders'}"
+    onclick={() => {
+      folder = controls.folder
+      choosing = true
+    }}><Icon name="folder" size={18} /><span>{controls.folder ?? 'All folders'}</span></button
+  >
+  <div class="days">
+    {#each [['from', 'From'], ['to', 'To']] as const as [key, label] (key)}
+      <label>
+        <span class="muted">{label}</span>
+        <input
+          class={["field", { on: controls[key] }]}
+          type="date"
+          min="1000-01-01"
+          max="9999-12-31"
+          value={controls[key] ?? ''}
+          onfocus={() => (typing = false)}
+          onchange={(event) => setDay(key, event.currentTarget)}
+        />
+      </label>
+    {/each}
+  </div>
+  <label class="sort">
+    <span class="visually-hidden">Sort</span>
+    <select class="field" value={sort} onchange={(event) => setSort(event.currentTarget.value)}>
+      {#each SORTS as [value, label] (value)}<option {value}>{label}</option>{/each}
+    </select>
+  </label>
+{/snippet}
+
+<section class="bar" aria-label="Filters">
+  {#if small.current}
+    <div class="row">
+      <p class="count" aria-live="polite">
+        <strong>{place}</strong>
+        <span class="muted">{count === null ? '' : plural(count, 'item')}</span>
+      </p>
+      <button class="button quiet" type="button" onclick={() => (sheet = true)}>
+        <Icon name="filter" />Filters{#if active}<span class="badge">{active}</span>{/if}
+      </button>
+    </div>
+  {:else}
+    <div class="row">
+      {@render fields()}
+      <p class="count" aria-live="polite">
+        <strong>{place}</strong>
+        <span class="muted">{count === null ? '' : plural(count, 'item')}</span>
+      </p>
+    </div>
+  {/if}
+  {#if controls.labels.length || controls.missing}
+    <ul class="labels" aria-label="More filters">
+      {#each controls.labels as { key, value } (key + value)}
+        <li>
+          <button type="button" onclick={() => show(withoutPair(search, key, value))}>
+            <span class="visually-hidden">Remove filter</span><span class="muted">{LABELS[key]}</span>
+            <span class="name">{value}</span><Icon name="close" size={14} />
+          </button>
+        </li>
+      {/each}
+      {#if controls.missing}
+        <li>
+          <button type="button" onclick={() => show(withValues(search, { missing: null }))}>
+            <span class="visually-hidden">Remove filter</span>Missing items<Icon name="close" size={14} />
+          </button>
+        </li>
+      {/if}
+    </ul>
+  {/if}
+</section>
+
+{#if sheet && small.current}
+  <Modal title="Filters" onclose={() => (sheet = false)}>
+    <div class="sheet">{@render fields()}</div>
+    <div class="actions">
+      {#if active}<button class="button" type="button" onclick={() => show('')}>Clear all</button>{/if}
+      <button class="button primary" type="button" onclick={() => (sheet = false)}>
+        {count === null ? 'Show items' : `Show ${count === 1 ? '1 item' : `${formatNumber(count)} items`}`}
+      </button>
+    </div>
+  </Modal>
+{/if}
+
+{#if choosing}
+  <Modal title="Show one folder" onclose={() => (choosing = false)}>
+    <FolderBrowser load={getFolderTree} bind:path={folder} top="All folders" />
+    <div class="actions">
+      {#if controls.folder}
+        <button class="button" type="button" onclick={() => chooseFolder(null)}>All folders</button>
+      {/if}
+      <button class="button primary" type="button" onclick={() => chooseFolder(folder)}>
+        {folder === null ? 'Show all folders' : 'Show this folder'}
+      </button>
+    </div>
+  </Modal>
+{/if}
+
+<style>
+  .bar {
+    padding: 0 12px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 56px;
+  }
+  .count {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    column-gap: 10px;
+    padding-left: 8px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.3;
+  }
+  .types {
+    display: flex;
+    flex: none;
+    padding: 3px;
+    border-radius: var(--radius);
+    background: var(--raised);
+  }
+  .types label {
+    flex: 1;
+    position: relative;
+  }
+  .types label > span {
+    display: grid;
+    place-items: center;
+    min-width: 56px;
+    height: 38px;
+    padding: 0 12px;
+    border-radius: 6px;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .types input:checked + span {
+    background: var(--surface);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+  }
+  .types input:focus-visible + span {
+    outline: 2px solid var(--accent);
+  }
+  .folder {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    max-width: 220px;
+    cursor: pointer;
+  }
+  .folder span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .days {
+    display: flex;
+    gap: 8px;
+  }
+  .days label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .days input {
+    width: 142px;
+    padding: 0 8px;
+  }
+  .on {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .badge {
+    min-width: 20px;
+    padding: 0 6px;
+    border-radius: 10px;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: 0.8rem;
+    line-height: 20px;
+    text-align: center;
+  }
+  .labels {
+    display: flex;
+    gap: 8px;
+    margin: 0 -12px;
+    padding: 0 12px 8px;
+    overflow-x: auto;
+  }
+  .labels button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    background: var(--surface);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .sheet {
+    display: grid;
+    gap: 16px;
+  }
+  .sheet .folder {
+    max-width: none;
+  }
+  .sheet .days label {
+    display: grid;
+    flex: 1;
+    gap: 4px;
+  }
+  .sheet .days input,
+  .sheet select {
+    width: 100%;
+  }
+  @media (max-width: 899px) {
+    .count {
+      justify-content: flex-start;
+      padding-left: 4px;
+    }
+    .row {
+      min-height: 48px;
+    }
+  }
+</style>
