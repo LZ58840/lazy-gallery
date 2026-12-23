@@ -22,7 +22,7 @@
   const LARGE_PAGE = 500
   const SETTLED_MS = 200
   /** Room for the selection bar, which lies over the lower edge of the grid. */
-  const SELECTION_BAR = 130
+  const SELECTION_BAR = 170
 
   /** The first visible item, and how many pixels of its row are above the edge. */
   interface Anchor {
