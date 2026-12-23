@@ -1,7 +1,7 @@
 <script lang="ts">
   import { confirmEmpty, errorText, getFolders, type SourceFolder } from '../api'
   import Icon from '../components/Icon.svelte'
-  import { formatNumber, formatTime, plural } from '../lib/format'
+  import { formatBytes, formatNumber, formatTime, plural } from '../lib/format'
   import { refreshStatus, scanNow, status } from '../lib/status'
 
   const JOBS: Record<string, string> = {
@@ -61,6 +61,7 @@
       </div>
       {#if $status.scan}<progress aria-label="Scan" value={$status.scan.progress ?? undefined}></progress>{/if}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
+      {#if $status.missing}<a class="button start" href="/?missing=1">{plural($status.missing, 'missing item')}</a>{/if}
     </section>
 
     {#each attention as folder (folder.id)}
@@ -109,6 +110,7 @@
               <p class="name"><strong>{issue.folder ?? ''}</strong>{issue.rel_path ? ` / ${issue.rel_path}` : ''}</p>
               <p class="name">{issue.detail ?? issue.kind}</p>
               <p class="muted">Seen {formatTime(issue.last_seen_at)}</p>
+              {#if issue.item_id !== null}<a class="button" href="/item/{issue.item_id}">Show the item</a>{/if}
             </li>
           {:else}
             <li class="muted">None</li>
@@ -134,6 +136,11 @@
         </ul>
       </section>
     {/if}
+
+    <section>
+      <h2>Converted videos and photos</h2>
+      <p>{formatBytes($status.cache.bytes)} of {formatBytes($status.cache.limit_bytes)}</p>
+    </section>
   {:else}
     <p class="muted">Loading</p>
   {/if}
@@ -149,6 +156,9 @@
     display: flex;
     align-items: center;
     gap: 16px;
+  }
+  .start {
+    justify-self: start;
   }
   .grow {
     flex: 1;

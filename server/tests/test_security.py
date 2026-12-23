@@ -442,6 +442,7 @@ def test_scan_and_status(app, client, library):
         "cache": {"bytes": 0, "limit_bytes": 50 * 10**9, "grace_bytes": 20 * 10**9},
         "folders": 0,
         "items": 0,
+        "missing": 0,
         "slideshow_seconds": 5,
     }
     first = client.post("/api/scans")
@@ -472,7 +473,27 @@ def test_scan_and_status(app, client, library):
     [issue] = status["issues"]
     assert (issue["folder"], issue["rel_path"], issue["kind"]) == ("a", "zero.jpg", "empty_file")
     assert issue["first_seen_at"].endswith("Z")
-    assert status["issue_count"] == 1
+    assert (status["issue_count"], issue["item_id"]) == (1, None)
+
+
+def test_status_names_missing_items(client, library):
+    library.write("a/x.jpg", "old")
+    library.write("a/y.jpg", "content of y")
+    library.add("a")
+    library.scan()
+    library.hash_all()
+    lost = library.item("a/x.jpg")
+    library.write("a/x.jpg", "content of y")
+    library.scan()
+    status = client.get("/api/status").json()
+    assert (status["items"], status["missing"]) == (1, 1)
+    [issue] = status["issues"]
+    assert (issue["kind"], issue["item_id"]) == ("overwritten", lost)
+    # The id of a merged item leads to the present one, and an unknown item has no link.
+    library.run("INSERT INTO item_redirects(old_id, item_id) VALUES (900, ?)", lost)
+    for text, expected in (("Item 900 is missing.", lost), ("Item 901 is missing.", None)):
+        library.run("UPDATE scan_issues SET detail = ?", text)
+        assert client.get("/api/status").json()["issues"][0]["item_id"] == expected
 
 
 def start_server(home):

@@ -350,7 +350,8 @@
     focusItem(item.id)
   }
 
-  const filtered = $derived(countActive(readControls(search)) > 0)
+  const controls = $derived(readControls(search))
+  const filtered = $derived(countActive(controls) > 0)
 </script>
 
 <svelte:window {onscroll} onresize={() => void resize()} onpagehide={save} />
@@ -361,6 +362,10 @@
   <FilterBar {search} {count} {place} sorted={loaded} />
   {#if lines.length}<Notice {lines} onclose={() => (lines = [])} />{/if}
 </div>
+
+{#if controls.missing}
+  <p class="muted about">A missing item has no file in the source folders now, but it keeps its tags and albums and returns with its file.</p>
+{/if}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
@@ -443,6 +448,9 @@
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
     padding-top: env(safe-area-inset-top);
+  }
+  .about {
+    padding: 0 12px 12px;
   }
   .grid {
     position: relative;

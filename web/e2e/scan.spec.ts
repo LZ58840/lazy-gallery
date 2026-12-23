@@ -78,3 +78,32 @@ test('an unavailable folder keeps its items and says so', async ({ page, gallery
   await page.goto(`${gallery.url}/?type=video`)
   await expect(page.getByText('The folder “Disk” is not available now.')).toBeVisible()
 })
+
+test('the status page leads to the missing items', async ({ page, gallery }) => {
+  gallery.photo('one/a.jpg')
+  gallery.photo('one/lost.jpg')
+  await gallery.add('one')
+  await page.goto(`${gallery.url}/status`)
+  await expect(page.getByText('2 items in 1 source folder')).toBeVisible()
+  await expect(page.getByRole('link', { name: /missing/ })).toHaveCount(0)
+  await expect(page.getByText('0 bytes of 50 GB')).toBeVisible()
+  const lost = await gallery.id('lost.jpg')
+  rmSync(join(gallery.media, 'one/lost.jpg'))
+  await gallery.scan()
+  await gallery.sql(
+    `INSERT INTO scan_issues(folder_id, rel_path, kind, detail, first_seen_at, last_seen_at)
+     VALUES (1, 'lost.jpg', 'overwritten', 'Item ${lost} is missing.', '2024-01-01T00:00:00Z', '2024-01-01T00:00:00Z');`,
+  )
+  await page.reload()
+  await page.getByRole('link', { name: '1 missing item' }).click()
+  await expect(page).toHaveURL(`${gallery.url}/?missing=1`)
+  await expect(tiles(page)).toHaveCount(1)
+  await expect(page.getByText(/^A missing item has no file/)).toBeVisible()
+
+  await page.goto(`${gallery.url}/status`)
+  await page.getByRole('list', { name: 'Files with problems' }).getByRole('link', { name: 'Show the item' }).click()
+  await expect(page.getByRole('dialog', { name: 'lost.jpg' })).toBeVisible()
+  await page.goto(gallery.url)
+  await expect(tiles(page)).toHaveCount(1)
+  await expect(page.getByText(/^A missing item has no file/)).toHaveCount(0)
+})

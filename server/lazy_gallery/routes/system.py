@@ -1,6 +1,7 @@
 """Status and scans."""
 
 import json
+import re
 import sqlite3
 
 from fastapi import APIRouter, Request
@@ -34,7 +35,7 @@ def status(request: Request) -> dict:
             "scan": dict(scan) if scan else None,
             "jobs": state.jobs.counts(connection),
             "failed_jobs": _failed_jobs(connection),
-            "issues": [dict(issue) for issue in issues],
+            "issues": [{**issue, "item_id": _named_item(connection, issue["detail"])} for issue in issues],
             "issue_count": count("count(*) FROM scan_issues"),
             "cache": {
                 "bytes": count("coalesce(sum(bytes), 0) FROM cache_entries"),
@@ -43,9 +44,16 @@ def status(request: Request) -> dict:
             },
             "folders": count("count(*) FROM folders WHERE active = 1"),
             "items": count("count(*) FROM items WHERE missing_since IS NULL"),
+            "missing": count("count(*) FROM items WHERE missing_since IS NOT NULL"),
             "slideshow_seconds": state.config.slideshow_seconds,
             "change": change,
         }
+
+
+def _named_item(connection: sqlite3.Connection, detail: str | None) -> int | None:
+    """The item that the text of an issue names. scan.DETAILS has the texts."""
+    named = re.search(r"\bItem (\d+)", detail or "")
+    return current_item(connection, int(named[1])) if named else None
 
 
 def _failed_jobs(connection: sqlite3.Connection) -> list[dict]:

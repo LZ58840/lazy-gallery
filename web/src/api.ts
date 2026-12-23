@@ -126,6 +126,8 @@ export interface ScanIssue {
   detail: string | null
   first_seen_at: string
   last_seen_at: string
+  /** The item that `detail` names. */
+  item_id: number | null
 }
 
 export interface FailedJob {
@@ -142,8 +144,10 @@ export interface Status {
   failed_jobs: FailedJob[]
   issues: ScanIssue[]
   issue_count: number
+  cache: { bytes: number; limit_bytes: number; grace_bytes: number }
   folders: number
   items: number
+  missing: number
   slideshow_seconds: number
   change: number
 }
