@@ -195,7 +195,9 @@
       <p>{view?.failure?.message}</p>
       <div class="actions">
         <button class="button primary" type="button" onclick={toggle}><Icon name="refresh" />Try again</button>
-        <a class="button" href={originalUrl(item.id)} download={item.name}>Download original</a>
+        {#if item.files.some((file) => file.present)}
+          <a class="button" href={originalUrl(item.id)} download={item.name}>Download original</a>
+        {/if}
       </div>
     </div>
   {:else if !started}

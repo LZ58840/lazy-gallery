@@ -15,7 +15,7 @@ import {
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { test as base, expect, type Page } from '@playwright/test'
+import { test as base, expect, type Locator, type Page } from '@playwright/test'
 import type { ItemPage, SourceFolder, Status } from '../src/api'
 
 /** An image of 8 x 8 pixels. */
@@ -228,6 +228,15 @@ export const placeOf = async (page: Page, name: string) =>
 
 export const expectPlace = (page: Page, name: string, place: number) =>
   expect.poll(async () => Math.abs((await placeOf(page, name)) - place), { timeout: 20_000 }).toBeLessThanOrEqual(1)
+
+/** The arrows of the viewer must not lie over a text. */
+export async function expectBetweenArrows(page: Page, text: Locator) {
+  const box = (await text.boundingBox())!
+  const previous = (await page.getByRole('button', { name: 'Previous' }).boundingBox())!
+  const next = (await page.getByRole('button', { name: 'Next' }).boundingBox())!
+  expect(box.x).toBeGreaterThanOrEqual(previous.x + previous.width)
+  expect(box.x + box.width).toBeLessThanOrEqual(next.x)
+}
 
 /** Scrolls to a height in pixels, or to a part of the page, and waits for the items there. */
 export async function scrollPage(page: Page, to: { top: number } | { part: number }) {

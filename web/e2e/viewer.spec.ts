@@ -1,5 +1,7 @@
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Locator } from '@playwright/test'
-import { expect, expectPlace, placeOf, scrollPage, test, visibleNames } from './gallery'
+import { expect, expectBetweenArrows, expectPlace, placeOf, scrollPage, test, visibleNames } from './gallery'
 
 async function swipe(stage: Locator, distance: number) {
   await stage.evaluate((node, distance) => {
@@ -153,6 +155,26 @@ test('the original can be downloaded', async ({ page, gallery }) => {
   const download = page.waitForEvent('download')
   await page.getByRole('link', { name: 'Download original' }).click()
   expect((await download).suggestedFilename()).toBe('a.jpg')
+})
+
+test('a photo without a file has no download, and its message is not under the arrows', async ({ page, gallery }) => {
+  await page.setViewportSize({ width: 384, height: 824 })
+  gallery.photo('one/1.jpg', '2024-01-03T12:00:00Z')
+  gallery.photo('one/2.jpg', '2024-01-02T12:00:00Z', Buffer.from('This is text.'))
+  gallery.photo('one/3.jpg', '2024-01-01T12:00:00Z')
+  await gallery.add('one')
+  const id = await gallery.id('2.jpg')
+  const message = page.getByText('This photo cannot be shown.')
+  const download = page.getByRole('link', { name: 'Download original' })
+  await page.goto(`${gallery.url}/item/${id}`)
+  await expect(message).toBeVisible()
+  await expect(download).toHaveCount(2)
+  await expectBetweenArrows(page, message)
+  rmSync(join(gallery.media, 'one/2.jpg'))
+  await gallery.scan()
+  await page.goto(`${gallery.url}/item/${id}`)
+  await expect(message).toBeVisible()
+  await expect(download).toHaveCount(0)
 })
 
 test('a photo that the browser cannot show uses the display copy', async ({ page, gallery }) => {

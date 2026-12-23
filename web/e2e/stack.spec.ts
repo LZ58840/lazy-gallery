@@ -1,5 +1,7 @@
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Page } from '@playwright/test'
-import { expect, expectMoving, test, timeOf, video, type Gallery } from './gallery'
+import { expect, expectBetweenArrows, expectMoving, test, timeOf, video, type Gallery } from './gallery'
 
 /** Holds back the hash jobs, so that new copies stay separate items for now. */
 const holdHashes = (gallery: Gallery) =>
@@ -94,4 +96,24 @@ test('a slideshow goes on while the copy on the screen merges', async ({ page, g
   await expect(page.getByRole('img', { name: 'after.jpg' })).toBeVisible({ timeout: 15_000 })
   await expect(page.getByText(/skipped/i)).toHaveCount(0)
   expect(await video(page).evaluate((node) => node.dataset.same)).toBe('yes')
+})
+
+test('a video without a file has no download, and its message is not under the arrows', async ({ page, gallery }) => {
+  await page.setViewportSize({ width: 384, height: 824 })
+  gallery.photo('one/1.jpg', '2024-01-03T12:00:00Z')
+  gallery.fixture('direct/h264_aac.mp4', 'one/2.mp4', '2024-01-02T12:00:00Z')
+  gallery.photo('one/3.jpg', '2024-01-01T12:00:00Z')
+  await gallery.add('one')
+  const id = await gallery.id('2.mp4')
+  rmSync(join(gallery.media, 'one/2.mp4'))
+  const message = page.getByText('The file of this video cannot be read.')
+  const download = page.getByRole('link', { name: 'Download original' })
+  await page.goto(`${gallery.url}/item/${id}`)
+  await expect(message).toBeVisible({ timeout: 20_000 })
+  await expect(download).toHaveCount(2)
+  await expectBetweenArrows(page, message)
+  await gallery.scan()
+  await page.goto(`${gallery.url}/item/${id}`)
+  await expect(message).toBeVisible({ timeout: 20_000 })
+  await expect(download).toHaveCount(0)
 })

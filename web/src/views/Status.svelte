@@ -110,7 +110,7 @@
               <p class="name"><strong>{issue.folder ?? ''}</strong>{issue.rel_path ? ` / ${issue.rel_path}` : ''}</p>
               <p class="name">{issue.detail ?? issue.kind}</p>
               <p class="muted">Seen {formatTime(issue.last_seen_at)}</p>
-              {#if issue.item_id !== null}<a class="button" href="/item/{issue.item_id}">Show the item</a>{/if}
+              {#if issue.item_id !== null}<a class="button show" href="/item/{issue.item_id}">Show the item</a>{/if}
             </li>
           {:else}
             <li class="muted">None</li>
@@ -139,7 +139,7 @@
 
     <section>
       <h2>Converted videos and photos</h2>
-      <p>{formatBytes($status.cache.bytes)} of {formatBytes($status.cache.limit_bytes)}</p>
+      <p>{formatBytes($status.cache.bytes)} of {formatBytes($status.cache.limit_bytes)} used</p>
     </section>
   {:else}
     <p class="muted">Loading</p>
@@ -159,6 +159,9 @@
   }
   .start {
     justify-self: start;
+  }
+  .show {
+    margin-top: 8px;
   }
   .grow {
     flex: 1;

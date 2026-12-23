@@ -181,9 +181,11 @@
     </p>
     {#if item}
       <button class="button quiet icon" type="button" aria-label="Start slideshow" onclick={play}><Icon name="slideshow" /></button>
-      <a class="button quiet icon" href={originalUrl(item.id, primary?.id)} download={item.name} aria-label="Download original">
-        <Icon name="download" />
-      </a>
+      {#if copies}
+        <a class="button quiet icon" href={originalUrl(item.id, primary?.id)} download={item.name} aria-label="Download original">
+          <Icon name="download" />
+        </a>
+      {/if}
       <button class="button quiet icon" type="button" aria-label="Tags" title="Tags (T)" aria-keyshortcuts="t" onclick={editTags}
         ><Icon name="tag" /></button
       >
@@ -209,7 +211,9 @@
               <Icon name="broken" size={32} />
               <p>This photo cannot be shown. The file may be damaged or not available now.</p>
               {#if item.error}<p class="muted name">{item.error}</p>{/if}
-              <a class="button" href={originalUrl(item.id, primary?.id)} download={item.name}>Download original</a>
+              {#if copies}
+                <a class="button" href={originalUrl(item.id, primary?.id)} download={item.name}>Download original</a>
+              {/if}
             </div>
           {:else}
             {#if ready !== source}<div class="layer soft"><MediaImage src={thumbUrl(item)} alt="" /></div>{/if}
@@ -325,6 +329,7 @@
   .soft {
     filter: blur(6px);
   }
+  /* The arrows are at both sides. */
   .message {
     position: absolute;
     inset: 0;
@@ -332,7 +337,7 @@
     place-content: center;
     justify-items: center;
     gap: 12px;
-    padding: 24px;
+    padding: 24px 60px;
     text-align: center;
   }
   .step {
