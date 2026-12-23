@@ -1,0 +1,76 @@
+"""Builds the app. The state that routes use, through request.app.state:
+
+    config: Config    db: Database    jobs: Jobs
+
+Each module in routes/ has a "router" and is included without a change here. Routes that use the
+database are ordinary functions, not async, so they run in the thread pool.
+Job handlers are registered in create_app().
+"""
+
+import datetime
+import importlib
+import pkgutil
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.responses import Response
+from starlette.staticfiles import StaticFiles
+from starlette.types import Scope
+
+from . import routes
+from .config import Config
+from .db import Database, make_backup
+from .jobs import Jobs
+from .schedule import Schedule
+from .security import Security
+
+
+class Page(StaticFiles):
+    """The built page. The page itself handles paths such as /item/5, so they return index.html."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        if path == "api" or path.startswith("api/"):
+            raise HTTPException(404)
+        try:
+            response = await super().get_response(path, scope)
+        except StarletteHTTPException as error:
+            if error.status_code != 404 or path.startswith("assets/"):
+                raise
+            path = "index.html"
+            response = await super().get_response(path, scope)
+        # The names in assets/ contain a hash of the content. The other files keep their names.
+        lasting = path.startswith("assets/")
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if lasting else "no-cache"
+        return response
+
+
+def create_app(config: Config, dist: Path | None = None) -> FastAPI:
+    """dist is the folder of the built page. Without it, the app has only the API."""
+    db = Database(config.database)
+    jobs = Jobs(db)
+    jobs.register("backup", lambda job: make_backup(db, config.backups, datetime.date.today()))
+    schedule = Schedule(db, jobs, config)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        jobs.start()
+        schedule.start()
+        yield
+        schedule.stop()
+        jobs.stop()
+        db.close()
+
+    # The generated documentation pages load scripts from another website.
+    app = FastAPI(lifespan=lifespan, openapi_url=None)
+    app.state.config = config
+    app.state.db = db
+    app.state.jobs = jobs
+    for module in pkgutil.iter_modules(routes.__path__, f"{routes.__name__}."):
+        app.include_router(importlib.import_module(module.name).router)
+    if dist:
+        app.mount("/", Page(directory=dist, html=True))
+    app.add_middleware(Security, allowed_hosts=config.allowed_hosts, allowed_clients=config.allowed_clients)
+    return app

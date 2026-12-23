@@ -47,6 +47,22 @@ target(
     cache = SMALL,
 )
 
+# Modules that several tests use.
+DB = [
+    "server/lazy_gallery/__init__.py",
+    "server/lazy_gallery/config.py",
+    "server/lazy_gallery/db.py",
+    "server/lazy_gallery/schema/*.sql",
+]
+JOBS = DB + [
+    "server/lazy_gallery/jobs.py",
+    "server/lazy_gallery/schedule.py",
+]
+SERVER = [
+    "server/lazy_gallery/**/*.py",
+    "server/lazy_gallery/schema/*.sql",
+]
+
 # One row for each tests/test_*.py. A test sees only the files in its row, so a missing
 # entry fails with ModuleNotFoundError. A test file without a row fails :drift.
 #   srcs      files or globs, from the workspace root
@@ -55,6 +71,7 @@ target(
 #   deps, tools  other targets
 TESTS = {
     "test_build_rules": {"srcs": ["scripts/check_build_rules.py"]},
+    "test_db": {"srcs": DB},
     "test_environment": {
         "deps": ["//third_party/py:site"],
         "tools": ["//tools:ffmpeg"],
@@ -66,6 +83,9 @@ TESTS = {
             "server/lazy_gallery/library/identity.py",
         ],
     },
+    "test_jobs": {"srcs": JOBS},
+    "test_schedule": {"srcs": JOBS},
+    "test_security": {"srcs": SERVER},
 }
 
 [target(

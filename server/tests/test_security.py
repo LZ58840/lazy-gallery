@@ -1,0 +1,300 @@
+import contextlib
+import re
+import socket
+import threading
+import time
+import urllib.request
+
+import pytest
+import uvicorn
+from fastapi.routing import iter_route_contexts
+from starlette.responses import StreamingResponse
+from starlette.testclient import TestClient
+
+from lazy_gallery import __main__ as main_module
+from lazy_gallery.app import create_app
+from lazy_gallery.config import Config
+from lazy_gallery.security import HEADERS, Security, same_origin
+
+MACHINE = socket.gethostname()
+
+
+def status(app, host="localhost", client="127.0.0.1"):
+    client = TestClient(app, base_url="http://localhost", client=(client, 1))
+    return client.get("/api/status", headers={"Host": host}).status_code
+
+
+def test_foreign_host_refused(app):
+    for host in (
+        "evil.example",
+        "evil.example:8420",
+        "localhost.evil.example",
+        "127.0.0.1.evil.example",
+        f"{MACHINE}.evil.example",
+        "2130706433",
+        "local host",
+        "localhost@evil.example",
+        "evil.example/localhost",
+        "localhost:80:80",
+        "localhost:port",
+        "[localhost]",
+        "[::1",
+        "::1",
+        "",
+    ):
+        assert status(app, host) in (400, 403), host
+
+
+def test_ip_and_configured_host_allowed(tmp_path):
+    app = create_app(Config(home=tmp_path, allowed_hosts=("Gallery.Example.",)))
+    for host in (
+        "localhost",
+        "LOCALHOST:8420",
+        "localhost.",
+        "localhost.:8420",
+        "192.168.1.20:8420",
+        "203.0.113.5",
+        "[::1]",
+        "[FE80::1]:8420",
+        MACHINE.upper(),
+        f"{MACHINE}.local:8420",
+        "gallery.example",
+        "gallery.example.:8420",
+    ):
+        assert status(app, host) == 200, host
+    app.state.db.close()
+
+
+def test_two_or_no_host_headers_refused():
+    security = Security(None, (), ())
+    for hosts in ([], [(b"host", b"localhost")] * 2):
+        scope = {"type": "http", "method": "GET", "client": ("127.0.0.1", 1), "headers": hosts}
+        assert security.refusal(scope)[0] == 400
+
+
+def test_public_client_refused(app):
+    for client in ("203.0.113.5", "172.32.0.1", "100.128.0.1", "2001:db8::1", "::ffff:203.0.113.5", "", "x"):
+        assert status(app, client=client) == 403, client
+    message = TestClient(app, base_url="http://localhost", client=("203.0.113.5", 1)).get("/").json()
+    assert "allowed_clients" in message["detail"]
+
+
+def test_forwarded_address_is_ignored(app):
+    public = TestClient(app, base_url="http://localhost", client=("203.0.113.5", 1))
+    assert public.get("/api/status", headers={"X-Forwarded-For": "127.0.0.1"}).status_code == 403
+
+
+def test_lan_and_vpn_clients_allowed(tmp_path):
+    app = create_app(Config(home=tmp_path, allowed_clients=("203.0.113.0/24", "2001:db8::/32")))
+    for client in (
+        "127.0.0.1",
+        "10.1.2.3",
+        "172.16.0.1",
+        "192.168.1.20",
+        "169.254.1.1",
+        "100.64.0.1",
+        "::1",
+        "fd00::1",
+        "fe80::1",
+        "fe80::1%eth0",
+        "::ffff:192.168.1.20",
+        "203.0.113.5",
+        "2001:db8::1",
+    ):
+        assert status(app, client=client) == 200, client
+    app.state.db.close()
+
+
+WRITES = [("POST", "/api/scans")]
+
+
+def test_every_write_route_is_in_the_list(app):
+    """A new write route must be added to WRITES."""
+    found = {
+        (method, route.path)
+        for route in iter_route_contexts(app.routes)
+        for method in route.methods or ()
+        if method not in ("GET", "HEAD")
+    }
+    assert found == set(WRITES)
+
+
+@pytest.mark.parametrize(("method", "path"), WRITES)
+def test_cross_site_write_refused(app, method, path):
+    good = {"X-Lazy-Gallery": "1", "Content-Type": "application/json", "Host": "localhost:8420"}
+
+    def send(**changes):
+        headers = {**good, **{name.replace("_", "-"): value for name, value in changes.items()}}
+        plain = TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1))
+        return plain.request(
+            method, path, headers={name: value for name, value in headers.items() if value is not None}
+        ).status_code
+
+    for changes in (
+        {"X_Lazy_Gallery": None},
+        {"X_Lazy_Gallery": "0"},
+        {"Content_Type": None},
+        {"Content_Type": "text/plain"},
+        {"Content_Type": "application/x-www-form-urlencoded"},
+        {"Origin": "http://evil.example"},
+        {"Origin": "http://localhost"},
+        {"Origin": "http://localhost:8421"},
+        {"Origin": "null"},
+    ):
+        assert send(**changes) in (403, 415), changes
+    assert send(Origin="http://localhost:8420", Content_Type="application/json; charset=utf-8") not in (
+        403,
+        415,
+    )
+    assert send() not in (403, 415)
+
+
+@pytest.mark.parametrize(
+    ("origin", "host", "same"),
+    [
+        ("http://nas:8420", "nas:8420", True),
+        ("http://NAS:8420", "nas.:8420", True),
+        ("http://nas", "nas", True),
+        ("http://nas", "nas:80", True),
+        ("https://nas", "nas", True),  # behind a proxy that adds HTTPS
+        ("http://[::1]:8420", "[::1]:8420", True),
+        ("http://nas", "nas:8420", False),
+        ("http://nas:8420", "nas", False),
+        ("https://nas", "nas:80", False),
+        ("http://nas.evil.example:8420", "nas:8420", False),
+        ("http://nas:8420/path", "nas:8420", False),
+        ("nas:8420", "nas:8420", False),
+        ("file://nas:8420", "nas:8420", False),
+        ("null", "nas:8420", False),
+        ("", "nas:8420", False),
+    ],
+)
+def test_same_origin(origin, host, same):
+    assert same_origin(origin, host) is same
+
+
+def test_no_cross_origin_permission(client):
+    preflight = client.options(
+        "/api/scans", headers={"Origin": "http://evil.example", "Access-Control-Request-Method": "POST"}
+    )
+    assert preflight.status_code == 403
+    for response in (preflight, client.get("/api/status", headers={"Origin": "http://evil.example"})):
+        assert not [name for name in response.headers if name.startswith("access-control-")]
+
+
+def test_security_headers(app, client):
+    answers = [
+        client.get("/api/status"),
+        client.get("/api/unknown"),
+        client.get("/", headers={"Host": "evil"}),
+    ]
+    assert [answer.status_code for answer in answers] == [200, 404, 403]
+    for answer in answers:
+        for name, value in HEADERS.items():
+            assert answer.headers[name] == value
+    policy = HEADERS["Content-Security-Policy"]
+    assert "frame-ancestors 'none'" in policy
+    assert "unsafe" not in policy
+
+
+def test_page_and_its_paths(tmp_path):
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("the page")
+    (dist / "assets/index-1.js").write_text("the script")
+    (tmp_path / "secret").write_text("secret")
+    app = create_app(Config(home=tmp_path), dist)
+    client = TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1))
+    for path in ("/", "/item/5?tag=a", "/albums", "/%2e%2e/secret", "/..%2fsecret"):
+        answer = client.get(path)
+        assert (answer.status_code, answer.text) == (200, "the page"), path
+        assert answer.headers["Cache-Control"] == "no-cache"
+    script = client.get("/assets/index-1.js")
+    assert (script.status_code, script.text) == (200, "the script")
+    assert "immutable" in script.headers["Cache-Control"]
+    for path in ("/assets/old.js", "/api/unknown", "/api"):
+        assert client.get(path).status_code == 404, path
+    app.state.db.close()
+
+
+@contextlib.contextmanager
+def running(app):
+    sockets = main_module.open_sockets(("127.0.0.1",), 0)
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", ws="none"))
+    thread = threading.Thread(target=server.run, args=(sockets,))
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{sockets[0].getsockname()[1]}"
+    finally:
+        server.should_exit = True
+        thread.join(10)
+
+
+def test_streamed_response_is_not_buffered(app):
+    """Reads the first part of an answer whose second part waits for the reader."""
+    received = threading.Event()
+
+    @app.get("/stream")
+    def stream():
+        def parts():
+            yield b"first"
+            assert received.wait(10)
+            yield b"second"
+
+        return StreamingResponse(parts())
+
+    with running(app) as address, urllib.request.urlopen(f"{address}/stream", timeout=10) as answer:
+        started = time.monotonic()
+        assert answer.read1() == b"first"
+        assert time.monotonic() - started < 5
+        received.set()
+        assert answer.read() == b"second"
+        assert answer.headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_scan_and_status(app, client, run_jobs):
+    ran = []
+    app.state.jobs.register("scan", lambda job: ran.append(job.id))
+    first = client.post("/api/scans").json()
+    assert client.post("/api/scans").json() == first
+    assert client.get("/api/status").json()["jobs"]["queued"] == {"scan": 1}
+    run_jobs(app.state.jobs)
+    assert ran == [first["job_id"]]
+    assert client.get("/api/status").json() == {
+        "jobs": {"queued": {}, "running": [], "failed_count": 0, "failed": []},
+        "cache": {"bytes": 0, "limit_bytes": 50 * 10**9},
+    }
+
+
+def test_both_sockets_use_one_port_and_the_real_address_is_printed(capsys):
+    sockets = main_module.open_sockets(("0.0.0.0", "::"), 0)
+    main_module.print_addresses(sockets)
+    ports = {opened.getsockname()[1] for opened in sockets}
+    for opened in sockets:
+        opened.close()
+    assert len(ports) == 1
+    first = capsys.readouterr().out.splitlines()[0]
+    assert re.fullmatch(r"Lazy Gallery: (http://127\.0\.0\.1:(\d+))", first)
+    assert first.endswith(f":{ports.pop()}")
+
+
+def test_missing_ipv6_is_not_an_error(monkeypatch, capsys):
+    real = socket.socket
+
+    def without_ipv6(family, kind):
+        if family == socket.AF_INET6:
+            raise OSError(main_module.errno.EAFNOSUPPORT, "not supported")
+        return real(family, kind)
+
+    monkeypatch.setattr(main_module.socket, "socket", without_ipv6)
+    [opened] = main_module.open_sockets(("0.0.0.0", "::"), 0)
+    opened.close()
+    assert "no IPv6" in capsys.readouterr().err
+
+
+def test_no_home_no_start(monkeypatch):
+    monkeypatch.delenv("LAZY_GALLERY_HOME", raising=False)
+    for arguments in ([], ["--home", ""]):
+        monkeypatch.setattr("sys.argv", ["lazy_gallery", *arguments])
+        with pytest.raises(SystemExit, match="There is no default"):
+            main_module.main()
