@@ -43,7 +43,7 @@ export class Gallery {
   /** `config` is the content of config.toml. */
   async start(config = ''): Promise<void> {
     mkdirSync(this.media)
-    mkdirSync(this.home)
+    mkdirSync(this.home, { recursive: true }) // it exists if a test has put a database there
     mkdirSync(this.#bin)
     writeFileSync(join(this.home, 'config.toml'), config)
     this.ffmpeg()
