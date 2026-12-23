@@ -1,11 +1,15 @@
+import datetime
 import io
 import os
 import re
+import threading
 from pathlib import Path
 
 import pytest
 from PIL import Image
 
+from lazy_gallery.errors import ApiError
+from lazy_gallery.jobs import INTERRUPTED
 from lazy_gallery.media.thumbs import make_thumb
 
 FIXTURES = Path(os.environ["LG_FIXTURES"])
@@ -380,3 +384,85 @@ def test_every_item_route_is_in_the_list():
 
     found = {re.sub(r"{\w+}", "{}", route.path) for route in router.routes if "GET" in route.methods}
     assert found - {"/api/items", "/api/items/count"} == set(ROUTES[1:])
+
+
+def test_waiting_picture_needs_no_write(client, library, db):
+    """Otherwise every request of a grid waits for the writer."""
+    url = f"/api/items/{library[0]}"
+    client.get(f"{url}/thumb")
+    client.get(url)
+    answers = []
+
+    def ask():
+        answers.extend(client.get(path).status_code for path in (f"{url}/thumb", url))
+
+    thread = threading.Thread(target=ask)
+    with db.write():
+        thread.start()
+        thread.join(5)
+        assert answers == [503, 200]
+
+
+def test_opened_item_whose_probe_failed_is_not_probed_again(client, library, db, app, run_jobs, monkeypatch):
+    monkeypatch.setitem(app.state.jobs._handlers, "probe", lambda job: Path("/nonexistent").read_bytes())
+    url = f"/api/items/{library[0]}"
+    client.get(url)
+    run_jobs(app.state.jobs)
+    client.get(url)
+    states = "SELECT state FROM jobs"
+    assert read(db, states) == [{"state": "failed"}]
+    write(db, "UPDATE jobs SET finished_at = '2020-01-01T00:00:00Z'")
+    client.get(url)
+    assert read(db, states) == [{"state": "failed"}, {"state": "queued"}]
+
+
+def test_picture_that_stopped_the_server_is_not_made_again(client, library, db, app, run_jobs, monkeypatch):
+    monkeypatch.setitem(app.state.jobs._handlers, "thumb", lambda job: Path("/nonexistent").read_bytes())
+    url = f"/api/items/{library[0]}/thumb"
+    client.get(url)
+    run_jobs(app.state.jobs)
+    write(db, "UPDATE jobs SET finished_at = '2020-01-01T00:00:00Z', error = ?", INTERRUPTED)
+    assert client.get(url).status_code == 404
+
+
+def test_full_cache_delays_a_display_copy_only_shortly(client, add_item, db, app, run_jobs, monkeypatch):
+    runs = []
+    cache = app.state.playback._cache
+
+    def full(size):
+        runs.append(size)
+        raise ApiError(507, "cache_full", "The cache is full.")
+
+    monkeypatch.setattr(cache, "make_room", full)
+    url = f"/api/items/{add_item(FIXTURES / 'photos/photo.heic')}/display"
+    client.get(url)
+    run_jobs(app.state.jobs)
+    assert len(runs) == 1
+    monkeypatch.undo()
+    for _ in range(2):
+        waiting = client.get(url)
+        assert (waiting.status_code, waiting.headers["retry-after"]) == (503, "30")
+        assert waiting.json()["error"]["message"] == "The cache is full."
+    assert [job["state"] for job in read(db, "SELECT state FROM jobs")] == ["failed"]
+    long_ago = datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=31)
+    write(db, "UPDATE jobs SET finished_at = ?", long_ago.isoformat())
+    assert client.get(url).json()["error"]["code"] == "not_ready"
+    run_jobs(app.state.jobs)
+    assert client.get(url).status_code == 200
+
+
+def test_display_copy_never_removes_a_playing_video(client, add_item, db, app, run_jobs):
+    """A request without a write can start it."""
+    cache = app.state.playback._cache
+    cache._limit = cache._grace = 10**6
+    video = add_item(FIXTURES / "direct/h264_aac.mp4")
+    session = cache.open(video, 1, "hls", "p", 2 * 10**6)
+    client.get(f"/api/items/{add_item(FIXTURES / 'photos/photo.heic')}/display")
+    run_jobs(app.state.jobs)
+    assert read(db, "SELECT id, kind FROM cache_entries") == [{"id": session.entry_id, "kind": "hls"}]
+    assert cache.touch(session.token)
+
+
+@pytest.mark.parametrize("limit", ["9" * 19, "9" * 5000])
+def test_very_long_limit(client, library, limit):
+    assert len(client.get(f"/api/items?limit={limit}").json()["items"]) == 6

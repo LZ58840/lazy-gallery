@@ -10,7 +10,15 @@ from lazy_gallery.jobs import Jobs
 from lazy_gallery.library import metadata
 from lazy_gallery.media import thumbs
 from lazy_gallery.media.cache import Cache
-from lazy_gallery.media.thumbs import delete_thumbs, display_copy, make_display, make_thumb, thumb_path
+from lazy_gallery.media.ffmpeg import MediaError
+from lazy_gallery.media.thumbs import (
+    delete_thumbs,
+    display_copy,
+    is_whole,
+    make_display,
+    make_thumb,
+    thumb_path,
+)
 
 FIXTURES = Path(os.environ["LG_FIXTURES"])
 
@@ -245,3 +253,30 @@ def test_display_copy_obeys_the_cache_limit(run_kind, add_item, config, db):
         assert display_copy(connection, config, first) is None
         assert display_copy(connection, config, second)[1].exists()
     assert len(list(config.cache.glob("entry-*"))) == 1
+
+
+def test_error_goes_away_when_a_later_attempt_succeeds(run_kind, add_item, config, db, monkeypatch):
+    problems = [MediaError("ffmpeg took too long.")]
+
+    def slow(*arguments, real=thumbs.run):
+        if problems:
+            raise problems.pop()
+        return real(*arguments)
+
+    monkeypatch.setattr(thumbs, "run", slow)
+    item = add_item(FIXTURES / "direct/h264_aac.mp4")
+    run_kind("thumb", item)
+    assert not problems
+    assert thumb_path(config, item, 1).exists()
+    assert error_of(db, item) is None
+
+
+@pytest.mark.parametrize("content", [b"", bytes(500)])
+def test_file_that_a_power_failure_emptied_is_made_again(run_kind, add_item, config, content):
+    item = add_item(FIXTURES / "photos/photo.png")
+    path = thumb_path(config, item, 1)
+    run_kind("thumb", item)
+    path.write_bytes(content)
+    assert not is_whole(path)
+    run_kind("thumb", item)
+    assert is_whole(path)

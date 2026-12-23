@@ -14,11 +14,14 @@ can only be a real media container, not a playlist that points to other files or
 """
 
 import contextlib
+import errno
 import math
 import os
 import re
+import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -38,6 +41,13 @@ NO_INDEX = ("mpeg", "mpegts")
 SEGMENT_SECONDS = 4
 SOUND_RATE = 48000
 AAC_FRAME = 1024  # samples
+# Becomes the program in argv[2:], which the kernel kills when the thread that started it ends. That also
+# happens if the server is killed. PR_SET_PDEATHSIG is 1 and SIGKILL is 9. Not a preexec_fn, which can lock
+# up in a process with threads.
+TIED = """import ctypes, os, sys
+ctypes.CDLL(None).prctl(1, 9)
+if os.getppid() == int(sys.argv[1]):
+    os.execvp(sys.argv[2], sys.argv[2:])"""
 
 
 class MediaError(Exception):
@@ -58,7 +68,7 @@ def run(command: list[str], cancelled: threading.Event, timeout: float, *, backg
     with _started(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
         if background:
             _lower_priority(process.pid)
-        output, errors = _communicate(process, cancelled, time.monotonic() + timeout)
+        output, errors = _communicate(process, command[0], cancelled, time.monotonic() + timeout)
     if process.returncode:
         raise MediaError(_reason(errors) or f"{command[0]} failed with code {process.returncode}.")
     return output
@@ -105,7 +115,14 @@ def convert(
 
 @contextlib.contextmanager
 def _started(command: list[str], **options) -> Iterator[subprocess.Popen]:
-    """Starts a program in a process group of its own. At the end, no process of the group is left."""
+    """Starts a program in a process group of its own. At the end, no process of the group is left.
+
+    The thread must stay inside, because on Linux the program ends with it, see TIED.
+    """
+    if shutil.which(command[0]) is None:
+        raise FileNotFoundError(errno.ENOENT, "The program is not installed", command[0])
+    if sys.platform == "linux":
+        command = [sys.executable, "-I", "-S", "-c", TIED, str(os.getpid()), *command]
     # Ctrl-C goes to the server only, which then stops its jobs in order.
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, process_group=0, **options) as process:
         try:
@@ -144,7 +161,7 @@ def _lower_priority(pid: int) -> None:
 
 
 def _communicate(
-    process: subprocess.Popen, cancelled: threading.Event, deadline: float
+    process: subprocess.Popen, name: str, cancelled: threading.Event, deadline: float
 ) -> tuple[bytes, bytes]:
     while True:
         try:
@@ -153,7 +170,7 @@ def _communicate(
             if cancelled.is_set():
                 raise Cancelled from None
             if time.monotonic() > deadline:
-                raise MediaError(f"{process.args[0]} took too long.") from None
+                raise MediaError(f"{name} took too long.") from None
 
 
 def _reason(errors: bytes) -> str:

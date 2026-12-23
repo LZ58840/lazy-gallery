@@ -20,7 +20,8 @@ from PIL import Image, ImageOps
 
 from ..config import Config, claim_folder
 from ..db import Database, utc_now
-from ..jobs import Job
+from ..errors import ApiError
+from ..jobs import Job, TryLater
 from ..library.item_files import ItemFile, run_item_job
 from ..library.metadata import main_streams, open_photo, probe_item
 from ..library.source import content_type, ffmpeg_input
@@ -43,6 +44,15 @@ def delete_thumbs(config: Config, item_id: int, *, keep: Path | None = None) -> 
     for path in thumb_path(config, item_id, 0).parent.glob(f"{item_id}-*.webp"):
         if path != keep:
             path.unlink(missing_ok=True)
+
+
+def is_whole(path: Path) -> bool:
+    """False if there is no such picture. A power failure can also leave an empty file, or one with zeros."""
+    try:
+        with path.open("rb") as file:
+            return file.read(1) not in (b"", b"\0")
+    except FileNotFoundError:
+        return False
 
 
 def needs_display_copy(name: str) -> bool:
@@ -71,10 +81,16 @@ def make_thumb(db: Database, config: Config, job: Job) -> None:
         path = thumb_path(config, file.item_id, file.revision)
         claim_folder(config.thumbs)
         _write(path, data)
+        # An error of an earlier attempt. If there is no probe data, it is the error of the probe.
+        if connection.execute(
+            "UPDATE items SET error = NULL WHERE id = ? AND error IS NOT NULL AND probe_json IS NOT NULL",
+            (file.item_id,),
+        ).rowcount:
+            db.content_changed()
         db.after_commit(lambda: delete_thumbs(config, file.item_id, keep=path))
 
     done = thumb_path(config, job.payload["item_id"], job.payload["revision"])
-    if not done.exists() and _probe(db, job):
+    if not is_whole(done) and _probe(db, job):
         run_item_job(db, job, make, save)
 
 
@@ -83,7 +99,10 @@ def make_display(db: Database, config: Config, cache: Cache, job: Job) -> None:
 
     def make(file: ItemFile, handle: BinaryIO) -> bytes:
         data = _shrink(handle, DISPLAY_SIZE, "JPEG", quality=88)
-        cache.make_room(len(data))
+        try:
+            cache.make_room(len(data))
+        except ApiError as error:
+            raise TryLater(error.message) from error
         return data
 
     def save(connection: sqlite3.Connection, file: ItemFile, data: bytes) -> None:

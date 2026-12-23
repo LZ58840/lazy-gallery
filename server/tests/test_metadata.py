@@ -3,6 +3,8 @@ import io
 import json
 import os
 import shutil
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -316,3 +318,80 @@ def test_local_time(zone):
     stamp = datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC).timestamp()
     assert metadata.local_time(int(stamp * 10**9) + 999_999_999) == "2020-01-01T02:00:00"
     assert metadata.local_time(2**80) == "1970-01-01T00:00:00"
+
+
+def test_error_goes_away_when_a_later_attempt_succeeds(db, probe, monkeypatch):
+    problems = [MediaError("ffprobe took too long.")]
+
+    def slow(*arguments, real=probe_video):
+        if problems:
+            raise problems.pop()
+        return real(*arguments)
+
+    monkeypatch.setattr(metadata, "probe_video", slow)
+    item = probe(FIXTURES / "mpeg4/mpeg4_mp3.avi")
+    assert not problems
+    assert item["error"] is None
+    assert item["probe_json"]
+
+
+def test_probe_keeps_the_error_of_the_thumbnail(db, add_item, probe, monkeypatch):
+    """The header of a damaged photo can be fine."""
+
+    def damaged_meanwhile(handle, real=photo_metadata):
+        write(db, "UPDATE items SET error = 'The photo is damaged.'")
+        return real(handle)
+
+    monkeypatch.setattr(metadata, "photo_metadata", damaged_meanwhile)
+    assert probe(FIXTURES / "photos/exif_date.jpg")["error"] == "The photo is damaged."
+
+
+def test_large_photo_file_is_refused_before_it_is_decoded(tmp_path, monkeypatch):
+    large = tmp_path / "large.heic"
+    with large.open("wb") as file:
+        file.truncate(metadata.MAX_PHOTO_BYTES + 1)
+    monkeypatch.setattr(metadata.Image, "open", lambda *arguments, **options: pytest.fail("decoded"))
+    with large.open("rb") as file, pytest.raises(MediaError, match="500 MB"):
+        photo_metadata(file)
+
+
+@pytest.mark.parametrize("limit", ["LARGE_PIXELS", "LARGE_BYTES"])
+def test_one_large_photo_at_a_time(monkeypatch, limit):
+    small, large = io.BytesIO(), io.BytesIO()
+    Image.new("RGB", (8, 8)).save(small, "PNG", compress_level=0)
+    Image.new("RGB", (80, 80)).save(large, "PNG", compress_level=0)
+    monkeypatch.setattr(metadata, limit, 1000)
+    done = threading.Event()
+    thread = threading.Thread(target=lambda: (photo_metadata(large), done.set()))
+    with metadata.open_photo(io.BytesIO(large.getvalue())):
+        thread.start()
+        photo_metadata(small)
+        assert not done.wait(0.2)
+    assert done.wait(10)
+    thread.join()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux can tie a program to its parent")
+def test_programs_end_with_a_killed_server():
+    code = (
+        "import threading; from lazy_gallery.media.ffmpeg import run\n"
+        "command = ['bash', '-c', 'echo $$ >&2; exec sleep 60 2>&-']\n"
+        "import lazy_gallery.media.ffmpeg as ffmpeg, subprocess\n"
+        "real = subprocess.Popen\n"
+        "def popen(*arguments, **options):\n"
+        "    process = real(*arguments, **options); print(process.pid, flush=True); return process\n"
+        "ffmpeg.subprocess.Popen = popen\n"
+        "work = threading.Thread(target=run, args=(command, threading.Event(), 60)); work.start()\n"
+    )
+    server = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+    child = int(server.stdout.readline())
+    command = Path(f"/proc/{child}/cmdline")
+    deadline = time.monotonic() + 10
+    while not command.read_bytes().startswith(b"sleep"):
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    server.kill()
+    server.communicate()
+    while command.exists() and command.read_bytes():
+        assert time.monotonic() < deadline, "the program goes on"
+        time.sleep(0.01)

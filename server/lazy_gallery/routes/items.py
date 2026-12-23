@@ -6,6 +6,7 @@ holds the content, with its current id in the answer.
 
 import datetime
 import json
+import re
 import sqlite3
 from pathlib import Path
 
@@ -15,11 +16,11 @@ from starlette.responses import FileResponse, Response
 from .. import query
 from ..db import utc_now
 from ..errors import ApiError
-from ..jobs import URGENT
+from ..jobs import INTERRUPTED, KINDS, MAX_ATTEMPTS, URGENT
 from ..library.item_files import current_item, open_first, present_files
 from ..library.metadata import main_streams, original_type, remux_type, served_type
 from ..media.ranges import file_response
-from ..media.thumbs import display_copy, needs_display_copy, thumb_path
+from ..media.thumbs import display_copy, is_whole, needs_display_copy, thumb_path
 
 router = APIRouter(prefix="/api/items")
 
@@ -28,6 +29,7 @@ MAX_PAGE = 500
 LASTING = "private, max-age=31536000, immutable"
 # After a job has failed, a request can start it again only after this time.
 FAILED_JOB_PAUSE = datetime.timedelta(hours=1)
+NO_ROOM_PAUSE = datetime.timedelta(seconds=30)
 WATCHED_AGAIN = datetime.timedelta(hours=1)
 
 CARD = """SELECT i.id, i.revision, i.media_type, i.name, i.taken_at, i.width, i.height, i.duration_ms,
@@ -78,7 +80,7 @@ def page(
     position: str = "",
 ) -> dict:
     # A wrong limit or position is ignored, like every wrong value of the querystring.
-    size = min(max(int(limit), 1), MAX_PAGE) if limit.isascii() and limit.isdigit() else PAGE
+    size = min(max(int(limit), 1), MAX_PAGE) if re.fullmatch("[0-9]{1,18}", limit) else PAGE
     at_index = cursor is None and position.isascii() and position.isdigit() and len(position) <= 18
     with request.app.state.db.read() as connection:
         parsed, view = _view(request, connection)
@@ -227,7 +229,7 @@ def thumb(request: Request, item: str, r: str = "") -> Response:
     with state.db.read() as connection:
         item_id, revision, error = _media_item(connection, item)
     path = thumb_path(state.config, item_id, revision)
-    if path.is_file():
+    if is_whole(path):
         return _stored_file(path, "image/webp", r, revision)
     raise _not_ready(request, "thumb", item_id, revision, error, URGENT)
 
@@ -239,7 +241,7 @@ def display(request: Request, item: str, r: str = "") -> Response:
         item_id, revision, error = _media_item(connection, item)
         copy = display_copy(connection, state.config, item_id)
         files = present_files(connection, item_id)
-    if copy and copy[1].is_file():
+    if copy and is_whole(copy[1]):
         entry_id, path = copy
         _record_watched(request, entry_id)
         return _stored_file(path, "image/jpeg", r, revision)
@@ -292,23 +294,46 @@ def _not_ready(
     """Queues the job and returns 503, or 404 if the picture cannot be made."""
     if error:
         return ApiError(404, "cannot_be_made", error)
-    since = datetime.datetime.now(datetime.UTC) - FAILED_JOB_PAUSE
     with request.app.state.db.read() as connection:
         if not present_files(connection, item_id):
             return _unreadable()
-        failed = connection.execute(
-            "SELECT error, finished_at FROM jobs WHERE state = 'failed' AND dedupe_key = ?",
-            (f"{kind}:{item_id}:{revision}",),
-        ).fetchone()
-    if failed and datetime.datetime.fromisoformat(failed["finished_at"]) > since:
+    failed = _enqueue(request, kind, item_id, revision, priority)
+    if failed and _had_no_room(failed):
+        pause = str(int(NO_ROOM_PAUSE.total_seconds()))
+        return ApiError(503, "no_room", failed["error"], headers={"Retry-After": pause})
+    if failed:
         return ApiError(404, "cannot_be_made", failed["error"])
-    _enqueue(request, kind, item_id, revision, priority)
     return ApiError(503, "not_ready", "The picture is not ready yet.", headers={"Retry-After": "2"})
 
 
-def _enqueue(request: Request, kind: str, item_id: int, revision: int, priority: int | None) -> None:
+def _had_no_room(failed: sqlite3.Row) -> bool:
+    """See TryLater in jobs.py. Every other failure of these kinds comes after the last attempt."""
+    return failed["attempts"] < MAX_ATTEMPTS
+
+
+def _enqueue(
+    request: Request, kind: str, item_id: int, revision: int, priority: int | None
+) -> sqlite3.Row | None:
+    """Queues a job. If it has failed not long ago, returns that row instead.
+
+    Writes only if that changes something, because pages ask again and again.
+    """
     state = request.app.state
     key = f"{kind}:{item_id}:{revision}"
+    with state.db.read() as connection:
+        active = connection.execute(
+            "SELECT priority FROM jobs WHERE dedupe_key = ? AND state IN ('queued', 'running')", (key,)
+        ).fetchone()
+        failed = connection.execute(
+            "SELECT error, attempts, finished_at FROM jobs WHERE state = 'failed' AND dedupe_key = ?", (key,)
+        ).fetchone()
+    if active and active["priority"] <= (KINDS[kind][1] if priority is None else priority):
+        return None
+    if failed and not active:
+        age = datetime.datetime.now(datetime.UTC) - datetime.datetime.fromisoformat(failed["finished_at"])
+        pause = NO_ROOM_PAUSE if _had_no_room(failed) else FAILED_JOB_PAUSE
+        if age < pause or failed["error"] == INTERRUPTED:
+            return failed
     with state.db.write() as connection:
         state.jobs.enqueue(connection, kind, key, {"item_id": item_id, "revision": revision}, priority)
 

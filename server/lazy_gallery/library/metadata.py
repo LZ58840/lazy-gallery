@@ -6,6 +6,7 @@ main_streams() finds the streams that count. For a photo it is {"format": ...}.
 
 import contextlib
 import datetime
+import io
 import json
 import sqlite3
 import threading
@@ -24,6 +25,12 @@ from .source import content_type, ffmpeg_input
 
 MAX_PIXELS = 200_000_000
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS  # Pillow itself refuses only twice as much
+# The decoders of HEIC and WebP read the whole file, before the number of pixels is known.
+MAX_PHOTO_BYTES = 500 * 10**6
+# One photo above one of these needs so much memory that only one is open at a time.
+LARGE_PIXELS = 50_000_000
+LARGE_BYTES = 50 * 10**6
+_large_photo = threading.RLock()  # a photo can be large in both ways
 pillow_heif.register_heif_opener()
 
 # Only what the app indexes. Pillow has more formats, and one of them starts another program.
@@ -71,9 +78,12 @@ def _save(connection: sqlite3.Connection, file: ItemFile, found: Metadata) -> No
             (file.item_id,),
         ).fetchone()
         taken_at, taken_from = local_time(primary["mtime_ns"]), "mtime"
+    # Before the first probe, the error of a video is from an earlier probe, for example one that took too
+    # long. Every other error can be from the thumbnail, so it stays.
     connection.execute(
         """UPDATE items SET width = ?, height = ?, duration_ms = ?, taken_at = ?, taken_from = ?,
-             probe_json = ? WHERE id = ?""",
+             probe_json = ?, error = iif(media_type = 'video' AND probe_json IS NULL, NULL, error)
+           WHERE id = ?""",
         (
             found.width,
             found.height,
@@ -99,10 +109,20 @@ def local_time(mtime_ns: int) -> str:
 @contextlib.contextmanager
 def open_photo(handle: BinaryIO) -> Iterator[Image.Image]:
     """Opens a photo within the size limit. Turns every error about its content into a MediaError."""
+    size = handle.seek(0, io.SEEK_END)
+    handle.seek(0)
+    if size > MAX_PHOTO_BYTES:
+        raise MediaError("The photo file is larger than 500 MB.")
     try:
-        with Image.open(handle, formats=PHOTO_FORMATS) as image:
-            if image.width * image.height > MAX_PIXELS:
+        with contextlib.ExitStack() as held:
+            if size > LARGE_BYTES:
+                held.enter_context(_large_photo)
+            image = held.enter_context(Image.open(handle, formats=PHOTO_FORMATS))
+            pixels = image.width * image.height
+            if pixels > MAX_PIXELS:
                 raise MediaError("The photo has more than 200 megapixels.")
+            if pixels > LARGE_PIXELS:
+                held.enter_context(_large_photo)
             yield image
     except MediaError, Cancelled, MemoryError:
         raise
