@@ -1,4 +1,4 @@
-"""Adds the scan at the start and then at each interval, and one backup each day."""
+"""Adds the scan at the start, at each interval and after an unsettled file, and one backup each day."""
 
 import datetime
 import logging
@@ -11,6 +11,7 @@ from .jobs import Jobs
 log = logging.getLogger(__name__)
 
 HOUR = datetime.timedelta(hours=1)
+FOLLOW_UP = datetime.timedelta(seconds=30)
 
 
 class Schedule:
@@ -21,7 +22,9 @@ class Schedule:
         self._scan_interval = datetime.timedelta(minutes=config.scan_interval_minutes)
         self._last_scan: datetime.datetime | None = None
         self._last_backup_check: datetime.datetime | None = None
+        self._follow_up_at: datetime.datetime | None = None
         self._stopping = threading.Event()
+        self._wake = threading.Event()
         self._thread = threading.Thread(target=self._work, name="schedule", daemon=True)
 
     def start(self) -> None:
@@ -29,11 +32,21 @@ class Schedule:
 
     def stop(self) -> None:
         self._stopping.set()
+        self._wake.set()
         self._thread.join()
+
+    def scan_soon(self, now: datetime.datetime) -> None:
+        """Adds one more scan in 30 seconds, because files were still being written."""
+        self._follow_up_at = now + FOLLOW_UP
+        self._wake.set()
 
     def tick(self, now: datetime.datetime) -> None:
         """Adds the jobs that are due. The first call adds a scan."""
-        if _due(self._last_scan, self._scan_interval, now):
+        # A time further away than FOLLOW_UP means that the clock was set back.
+        follow_up = self._follow_up_at
+        follow_up_due = follow_up is not None and not now < follow_up <= now + FOLLOW_UP
+        if follow_up_due or _due(self._last_scan, self._scan_interval, now):
+            self._follow_up_at = None
             with self._db.write() as connection:
                 self._jobs.enqueue(connection, "scan", "scan")
             self._last_scan = now
@@ -51,7 +64,8 @@ class Schedule:
                 self.tick(datetime.datetime.now())
             except Exception:
                 log.exception("The schedule has a problem. Trying again in a minute.")
-            self._stopping.wait(60)
+            self._wake.wait(60 if self._follow_up_at is None else FOLLOW_UP.total_seconds())
+            self._wake.clear()  # before the check of _stopping, so that stop() is always seen
 
 
 def _due(last: datetime.datetime | None, interval: datetime.timedelta, now: datetime.datetime) -> bool:

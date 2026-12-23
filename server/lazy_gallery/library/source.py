@@ -1,5 +1,6 @@
 """The only module that lists or opens source files, or gives ffmpeg a path. It never writes to them.
 
+    resolve_folder(path, home)            checks a source folder, and returns its path without symlinks
     list_folder(root, "2024/trip")        the entries of one folder, without following symlinks
     with open_source(root, rel_path) as file: ...     a checked, open file for reading
     ffmpeg_input(root, rel_path)          a checked "file:/..." argument. Call it just before ffmpeg starts.
@@ -55,6 +56,55 @@ VIDEO_TYPES = {
 
 class OutsideSource(OSError):
     """The path is not a regular file inside its source folder."""
+
+
+class BadFolder(Exception):
+    """The folder cannot be a source folder. The message is for the user."""
+
+
+def overlaps(a: str | Path, b: str | Path) -> bool:
+    """True if two resolved paths are equal, or one lies inside the other."""
+    return Path(a).is_relative_to(b) or Path(b).is_relative_to(a)
+
+
+def resolve_folder(path: str, home: Path) -> str:
+    """Checks one folder on the disk. Other source folders are not checked here."""
+    try:
+        path.encode()
+        if not os.path.isabs(path):
+            raise BadFolder("The path must be absolute, for example /home/me/Photos.")
+        resolved = os.path.realpath(path, strict=True)
+        with os.scandir(resolved) as entries:
+            next(entries, None)
+        if not os.access(resolved, os.R_OK | os.X_OK):
+            raise PermissionError
+    except FileNotFoundError:
+        raise BadFolder("This folder does not exist.") from None
+    except NotADirectoryError:
+        raise BadFolder("This is not a folder.") from None
+    except PermissionError:
+        raise BadFolder("The server is not allowed to read this folder.") from None
+    except ValueError:  # a character that no path can have
+        raise BadFolder("The path is not valid.") from None
+    except OSError as error:
+        raise BadFolder(f"This folder cannot be read: {error.strerror}.") from None
+    if overlaps(resolved, os.path.realpath(home)):
+        raise BadFolder("This folder contains, or is inside, the folder with the app data.")
+    return resolved
+
+
+def subfolders(path: str) -> list[str]:
+    """The names of the folders in one folder of the server, for the folder browser."""
+    names = []
+    with os.scandir(path) as entries:
+        for entry in entries:
+            try:
+                entry.name.encode()
+                if entry.is_dir():
+                    names.append(entry.name)
+            except OSError, UnicodeEncodeError:
+                pass
+    return sorted(names, key=lambda name: (name.casefold(), name))
 
 
 def _extension(name: str) -> str:
@@ -117,6 +167,9 @@ def list_folder(root: str | Path, rel_path: str = "") -> Listing:
                 pass  # deleted since the listing started
             except OSError:
                 listing.unreadable.append(path)
+    # The order on the disk is arbitrary. New items get their ids in this order.
+    listing.files.sort(key=lambda file: file.rel_path)
+    listing.folders.sort()
     return listing
 
 

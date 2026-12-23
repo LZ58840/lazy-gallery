@@ -8,6 +8,7 @@
 Rows are sqlite3.Row. An exception in write() rolls everything back. Do not nest write().
 Do not read files, hash or run ffmpeg inside write(). Write at most BATCH rows in one
 transaction, except the identity changes of a scan and the removal of a source folder.
+After a change that a page can show, call db.content_changed() inside write(). Open pages then refresh.
 Times in the database are text from utc_now(), except items.taken_at, which is local time.
 
 Run as a program, this module only updates the database: python -m lazy_gallery.db <home>
@@ -18,6 +19,7 @@ import os
 import sqlite3
 import sys
 import threading
+import time
 import weakref
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -31,7 +33,8 @@ OLDEST_SQLITE = (3, 51, 3)
 
 
 def utc_now() -> str:
-    return datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
+    """For example 2026-05-01T12:00:00Z."""
+    return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class _Connection:
@@ -59,6 +62,8 @@ class Database:
         self._writer.sql.execute("PRAGMA journal_mode = WAL")
         self._lock = threading.RLock()
         self._after_commit: list[Callable[[], None]] = []
+        # Rises when a page can show something new. It starts at the clock, so it also rises over a restart.
+        self.change = time.time_ns() // 1_000_000
         self._readers: weakref.WeakSet[_Connection] = weakref.WeakSet()
         self._local = threading.local()
         self._migrate()
@@ -90,6 +95,15 @@ class Database:
     def after_commit(self, callback: Callable[[], None]) -> None:
         """Inside write(): calls the function after the commit. A rollback drops it."""
         self._after_commit.append(callback)
+
+    def content_changed(self) -> None:
+        """Inside write(): raises `change` after the commit."""
+
+        def raise_change() -> None:
+            with self._lock:
+                self.change = max(self.change + 1, time.time_ns() // 1_000_000)
+
+        self.after_commit(raise_change)
 
     @contextmanager
     def read(self) -> Iterator[sqlite3.Connection]:

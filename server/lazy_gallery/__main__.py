@@ -7,6 +7,7 @@ import os
 import socket
 import sys
 from pathlib import Path
+from typing import TextIO
 
 import uvicorn
 from fastapi import FastAPI
@@ -18,6 +19,27 @@ from .config import Config, ConfigError, load_config
 def reload_app() -> FastAPI:
     """The app for --reload. A new process calls this after each change, so the home is in the environment."""
     return create_app(load_config(Path(os.environ["LAZY_GALLERY_HOME"])))
+
+
+def lock_home(home: Path) -> TextIO:
+    """Lets only one server use this home. The lock ends with the process, also after a crash.
+
+    With --reload, the process that starts the others holds it. An update of the database with
+    lazy_gallery.db does not need it.
+    """
+    file = (home / "server.lock").open("a")
+    try:
+        if os.name == "posix":
+            import fcntl
+
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:
+            import msvcrt
+
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        sys.exit(f"Another Lazy Gallery server uses {home}. Stop it first, or use another --home.")
+    return file
 
 
 def open_sockets(addresses: tuple[str, ...], port: int) -> list[socket.socket]:
@@ -70,6 +92,7 @@ def main() -> None:
         config = load_config(home)
     except ConfigError as error:
         sys.exit(str(error))
+    lock = lock_home(home)
     sockets = open_sockets(
         (options.host,) if options.host else config.bind,
         config.port if options.port is None else options.port,
@@ -85,12 +108,14 @@ def main() -> None:
             "lazy_gallery.__main__:reload_app", factory=True, reload=True, reload_dirs=[code], **settings
         )
         uvicorn.supervisors.ChangeReload(reloading, uvicorn.Server(reloading).run, sockets).run()
+        lock.close()
         return
     app = start(config, options.dist)
     print_addresses(sockets)
     # After Ctrl-C, uvicorn shuts down in order and then raises this.
     with contextlib.suppress(KeyboardInterrupt):
         uvicorn.Server(uvicorn.Config(app, **settings)).run(sockets)
+    lock.close()
 
 
 def start(config: Config, dist: Path | None) -> FastAPI:
