@@ -15,8 +15,8 @@ test('second browser context, reload, back, forward', async ({ page, gallery, br
   await page.getByRole('button', { name: 'sub' }).click()
   await page.getByRole('button', { name: 'Show this folder' }).click()
   await expect.poll(() => visibleNames(page)).toEqual(['b.jpg', 'c.jpg'])
+  await expect(page).toHaveURL(/folder=My%20%26%20photos\/sub/)
   const address = page.url()
-  expect(address).toContain('folder=My%20%26%20photos/sub')
 
   const same = async (other: typeof page) => {
     await expect.poll(() => visibleNames(other)).toEqual(['b.jpg', 'c.jpg'])
@@ -38,7 +38,7 @@ test('second browser context, reload, back, forward', async ({ page, gallery, br
   await expect(page.getByLabel('Sort')).toHaveValue('date desc')
   await page.goForward()
   await page.goForward()
-  expect(page.url()).toBe(address)
+  await expect(page).toHaveURL(address)
   await same(page)
 })
 
@@ -84,6 +84,7 @@ test('tags and an album survive a second browser, and an unknown album says so',
 
   const second = await browser.newContext()
   const other = await second.newPage()
+  await expect(page).toHaveURL(/not=x%2By/)
   await other.goto(page.url())
   await expect.poll(() => visibleNames(other)).toEqual(['0000.jpg'])
   await expect(other.getByRole('button', { name: 'Album: Best' })).toBeVisible()

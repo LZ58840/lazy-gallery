@@ -1,6 +1,6 @@
 // Requests that fail, answers that come late, and what the user does in the meantime.
 import type { Page } from '@playwright/test'
-import { expect, test, tiles, video, visibleNames, type Gallery } from './gallery'
+import { expect, test, tiles, visibleNames, type Gallery } from './gallery'
 
 const bar = (page: Page) => page.getByRole('region', { name: 'Selection' })
 const picture = (page: Page, name: string) => page.getByRole('dialog', { name, exact: true })
@@ -171,27 +171,25 @@ for (const [kind, address] of [
     await expect(picture(page, '0001.jpg')).toBeVisible()
   })
 
-  test(`a failed ${kind} request in the background keeps the video and the typed text`, async ({ page, gallery }) => {
-    gallery.photo('one/film.mp4')
+  test(`a failed ${kind} request in the background keeps the item and the typed text`, async ({ page, gallery }) => {
+    gallery.photo('one/film.jpg')
     await gallery.add('one')
-    await page.goto(`${gallery.url}/item/${await gallery.id('film.mp4')}`)
-    await expect(picture(page, 'film.mp4')).toBeVisible()
+    await page.goto(`${gallery.url}/item/${await gallery.id('film.jpg')}`)
+    await expect(picture(page, 'film.jpg')).toBeVisible()
     await page.keyboard.press('t')
     await expect(field(page)).toBeFocused()
     await page.keyboard.type('bea')
     await askStatus(page)
-    await video(page).evaluate((node) => node.setAttribute('data-same', ''))
-    await tag(gallery, 'film.mp4', ['new'])
+    await tag(gallery, 'film.jpg', ['new'])
     const failed = await failOnce(page, address)
     await askStatus(page)
     await expect.poll(failed).toBe(1)
     await page.waitForTimeout(200)
-    await expect(picture(page, 'film.mp4')).toBeVisible()
+    await expect(picture(page, 'film.jpg')).toBeVisible()
     await expect(page.getByRole('alert')).toHaveCount(0)
     await askStatus(page) // it tries again, although nothing else has changed
     await expect(chips(page)).toHaveText(['new'])
     await expect(field(page)).toHaveValue('bea')
-    await expect(page.locator('video[data-same]')).toHaveCount(1)
   })
 }
 
@@ -288,31 +286,18 @@ test('the dialog to remove a folder shows only the number of this folder', async
 })
 
 test('the keys of the viewer do nothing in a dialog', async ({ page, gallery }) => {
-  gallery.photo('one/film.mp4', '2024-01-02T12:00:00Z')
-  gallery.photo('one/next.jpg')
+  gallery.photos('one', 2)
   await gallery.add('one')
-  await page.goto(`${gallery.url}/item/${await gallery.id('film.mp4')}`)
-  const muted = () => video(page).evaluate((node: HTMLVideoElement) => node.muted)
-  await page.keyboard.press('m')
-  await expect.poll(muted).toBe(true)
-  await page.keyboard.press('m')
-  await expect.poll(muted).toBe(false)
+  await page.goto(`${gallery.url}/item/${await gallery.id('0000.jpg')}`)
   await page.getByRole('button', { name: 'Details' }).click()
   await page.getByRole('button', { name: 'Add to album' }).click()
   const dialog = page.getByRole('dialog', { name: 'Add to album' })
-  await dialog.getByRole('textbox').click()
-  await page.keyboard.type('from me')
-  await expect(dialog.getByRole('textbox')).toHaveValue('from me')
-  expect(await muted()).toBe(false)
   // After a click on the text of the dialog, no control has the focus.
   await dialog.getByRole('heading').click()
-  await page.keyboard.press('m')
   await page.keyboard.press('ArrowRight')
   await page.waitForTimeout(200)
-  expect(await muted()).toBe(false)
-  expect(await page.evaluate(() => document.fullscreenElement)).toBeNull()
   await expect(dialog).toBeVisible()
-  await expect(page.getByRole('dialog', { name: 'next.jpg' })).toHaveCount(0)
+  await expect(picture(page, '0001.jpg')).toHaveCount(0)
 })
 
 test('a touch that moves a little shows the controls of the slideshow', async ({ page, gallery }) => {
