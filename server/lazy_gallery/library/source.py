@@ -163,6 +163,9 @@ def list_folder(root: str | Path, rel_path: str = "") -> Listing:
                     listing.folders.append(path)
                 elif (kind := media_type(entry.name)) and entry.is_file(follow_symlinks=False):
                     found = entry.stat(follow_symlinks=False)
+                    if not -(2**63) <= found.st_mtime_ns < 2**63:  # more than the database can hold
+                        listing.unreadable.append(path)
+                        continue
                     listing.files.append(
                         SourceFile(path, found.st_size, found.st_mtime_ns, kind, time.time_ns())
                     )
@@ -192,6 +195,14 @@ def file_state(file: BinaryIO) -> tuple[int, int]:
     """Size and modification time in nanoseconds of an open file."""
     found = os.fstat(file.fileno())
     return found.st_size, found.st_mtime_ns
+
+
+def changed_at(root: str | Path, rel_path: str) -> float:
+    """When the content or the permissions of a file were changed last. 0 if that cannot be found."""
+    try:
+        return os.stat(os.path.join(root, rel_path), follow_symlinks=False).st_ctime
+    except OSError:
+        return 0
 
 
 def _open_checked(root: str | Path, rel_path: str) -> tuple[BinaryIO, str]:

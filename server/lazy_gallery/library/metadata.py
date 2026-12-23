@@ -87,7 +87,10 @@ def _save(connection: sqlite3.Connection, file: ItemFile, found: Metadata) -> No
 
 
 def local_time(mtime_ns: int) -> str:
-    return datetime.datetime.fromtimestamp(mtime_ns // 10**9).isoformat(timespec="seconds")
+    try:
+        return datetime.datetime.fromtimestamp(mtime_ns // 10**9).isoformat()
+    except ValueError, OverflowError, OSError:  # a damaged file system can have any number here
+        return "1970-01-01T00:00:00"
 
 
 # Photos

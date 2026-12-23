@@ -1,14 +1,17 @@
+import contextlib
 import hashlib
 import os
 import random
 import shutil
+import time
 from collections import defaultdict
+from types import SimpleNamespace
 
 import pytest
 
 from lazy_gallery.errors import ApiError
-from lazy_gallery.library import folders, scan
-from lazy_gallery.library.scan import resolve_id
+from lazy_gallery.library import folders, scan, source
+from lazy_gallery.library.item_files import current_item
 from lazy_gallery.query import compile_filter, count, page, parse
 
 
@@ -327,8 +330,8 @@ def test_tag_added_during_scan_survives_merge(library, during_scan):
     assert item < old
     assert library.tags(item) == "xy"
     with library.db.read() as connection:
-        assert resolve_id(connection, old) == item
-        assert resolve_id(connection, item) == item
+        assert current_item(connection, old) == item
+        assert current_item(connection, item) == item
 
 
 def test_tag_added_during_scan_is_copied_by_split(library, during_scan):
@@ -633,7 +636,7 @@ def test_random_changes_on_a_real_disk(library, monkeypatch):
             check_library(library, {name for name, id in ids.items() if id})
         with library.db.read() as connection:
             for item, tags in tagged.items():
-                current = library.tags(resolve_id(connection, item))
+                current = library.tags(current_item(connection, item))
                 assert all(tag in current for tag in tags), f"step {step}: item {item} lost a tag"
     assert library.value("SELECT count(*) FROM item_redirects") > 5
     assert not library.failed()
@@ -666,3 +669,112 @@ def test_refused_folder_does_not_stop_a_scan(library):
     with pytest.raises(ApiError):
         folders.add_folder(library.db, library.jobs, library.config.home, str(library.root / "a"), "again")
     assert library.value("SELECT count(*) FROM jobs") == 1
+
+
+def test_issue_of_a_removed_folder_does_not_stop_scans(library):
+    folder = library.add("a")
+    library.write("a/x.jpg", "same")
+    os.link(library.root / "a/x.jpg", library.root / "a/y.jpg")  # same content, size and time
+    library.scan()
+    folders.remove_folder(library.db, library.jobs, folder)
+    shutil.copytree(library.root / "a", library.root / "b")
+    library.add("b")
+    library.scan()
+    assert library.rows("SELECT DISTINCT folder_id FROM scan_issues") == [(folder,)]
+    library.add("a")
+    library.scan()
+    assert library.failed() == []
+    assert library.rows("SELECT name FROM folders ORDER BY name") == [("a",), ("b",)]
+    assert library.rows("SELECT * FROM scan_issues") == []
+
+
+def test_time_that_the_database_cannot_hold(library, monkeypatch):
+    """Some file systems can store it. The entry is a stand-in, because not every one can."""
+    library.add("a")
+    library.write("a/good.jpg", "good")
+    library.write("a/odd.jpg", "odd")
+
+    class Odd:
+        def __init__(self, entry):
+            self.entry = entry
+
+        def __getattr__(self, name):
+            return getattr(self.entry, name)
+
+        def stat(self, **options):
+            return SimpleNamespace(st_size=3, st_mtime_ns=2**63)
+
+    def scandir(path, real=os.scandir):
+        with real(path) as entries:
+            found = [Odd(entry) if entry.name == "odd.jpg" else entry for entry in entries]
+        return contextlib.nullcontext(iter(found))
+
+    monkeypatch.setattr(source.os, "scandir", scandir)
+    library.scan()
+    assert library.failed() == []
+    assert library.names() == ["good.jpg"]
+    assert issues(library) == [("unreadable", "odd.jpg")]
+
+
+def test_follow_up_scan_is_asked_for_at_the_end(library):
+    """Otherwise it can come while a long scan still runs, and then it does nothing."""
+    ended = []
+
+    def scan_soon(now):
+        ended.append(library.value("SELECT last_scan_at FROM folders") is not None)
+
+    scanner = scan.Scanner(library.db, library.jobs, library.config, scan_soon)
+    library.jobs._handlers["scan"] = scanner.scan
+    library.add("a")
+    (library.root / "a/new.jpg").write_text("still being written")
+    library.scan()
+    assert ended == [True]
+
+
+def test_unreadable_file_is_not_retried_at_each_scan(library, monkeypatch):
+    runs = []
+
+    def hash_file(job, real=library.jobs._handlers["hash"]):
+        runs.append(job.key)
+        real(job)
+
+    monkeypatch.setitem(library.jobs._handlers, "hash", hash_file)
+
+    def attempts():
+        runs.clear()
+        library.scan()
+        library.hash_all()
+        return len(runs)
+
+    def failed_at(moment):
+        text = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + moment))
+        library.run("UPDATE jobs SET finished_at = ? WHERE state = 'failed'", text)
+
+    library.add("a")
+    library.write("a/x.jpg", "x")
+    file = library.root / "a/x.jpg"
+    file.chmod(0)
+    assert attempts() == 3
+    failed_at(60)
+    assert attempts() == 0
+    assert len(library.failed()) == 1
+    library.move("a", "away")  # the folder was not available
+    assert attempts() == 0
+    library.move("away", "a")
+    assert attempts() == 3
+    failed_at(60)
+    assert attempts() == 0
+    failed_at(-60)  # the file was changed after the failure
+    assert attempts() == 3
+    failed_at(60)
+    start = time.time()
+    monkeypatch.setattr(scan.time, "time", lambda: start + 25 * 3600)
+    assert attempts() == 3
+    failed_at(0)
+    library.run("UPDATE jobs SET error = ?", scan.INTERRUPTED)  # a file that stops the server is dangerous
+    monkeypatch.setattr(scan.time, "time", lambda: start + 1000 * 3600)
+    assert attempts() == 0
+    library.run("UPDATE jobs SET finished_at = '2020-01-01T00:00:00Z'")
+    file.chmod(0o644)
+    assert attempts() == 1
+    assert library.failed() == []

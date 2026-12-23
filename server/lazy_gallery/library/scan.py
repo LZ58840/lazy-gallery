@@ -2,8 +2,6 @@
 
 Scanner.scan and Scanner.hash are the handlers of the job kinds "scan" and "hash".
 
-    resolve_id(connection, item_id)     the current id of an item that was merged; use it for every id
-                                        that comes from a request, inside the same transaction
     restart_scan(connection, jobs)      replaces a scan that waits or runs, after a change of the folders
     queue_work(connection, jobs, id)    queues what an item still needs: hash, probe, thumb
 
@@ -18,6 +16,7 @@ import json
 import logging
 import os
 import sqlite3
+import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -26,7 +25,7 @@ from posixpath import basename
 
 from ..config import Config
 from ..db import BATCH, Database, utc_now
-from ..jobs import Job, Jobs
+from ..jobs import INTERRUPTED, Job, Jobs
 from ..media.thumbs import delete_thumbs
 from .identity import (
     File,
@@ -50,12 +49,14 @@ from .identity import (
     make_plan,
     primary_file,
 )
-from .source import BadFolder, file_state, list_folder, open_source, overlaps, resolve_folder
+from .metadata import local_time
+from .source import BadFolder, changed_at, file_state, list_folder, open_source, overlaps, resolve_folder
 
 log = logging.getLogger(__name__)
 
 HASH_BLOCK = 1024 * 1024
 MAX_PLANS = 3
+RETRY_SECONDS = 24 * 3600  # for a job that failed, if nothing changed
 ITEM_JOBS = ("hash", "probe", "thumb", "display")  # their keys are <kind>:<item id>:<revision>
 LOOKS_EMPTY = "This folder is empty. Its disk is probably not connected."
 BAD_NAME = "bad_name"
@@ -100,11 +101,6 @@ class _Walk:
 # Items in the database
 
 
-def resolve_id(connection: sqlite3.Connection, item_id: int) -> int:
-    row = connection.execute("SELECT item_id FROM item_redirects WHERE old_id = ?", (item_id,)).fetchone()
-    return row["item_id"] if row else item_id
-
-
 def queue_work(connection: sqlite3.Connection, jobs: Jobs, item_id: int) -> None:
     item = connection.execute(
         """SELECT revision, content_hash IS NULL AS hash, coalesce(probe_json, error) IS NULL AS probe,
@@ -117,6 +113,16 @@ def queue_work(connection: sqlite3.Connection, jobs: Jobs, item_id: int) -> None
             jobs.enqueue(connection, kind, key, {"item_id": item_id, "revision": item["revision"]})
 
 
+def forget_failures(connection: sqlite3.Connection, folder_id: int) -> None:
+    """After a folder came back or got another path, the next scan tries its files again."""
+    connection.execute(
+        """DELETE FROM jobs WHERE state = 'failed' AND kind IN ('hash', 'probe') AND error <> ?
+           AND json_extract(payload, '$.item_id') IN (
+             SELECT item_id FROM files WHERE folder_id = ? AND present = 1)""",
+        (INTERRUPTED, folder_id),
+    )
+
+
 def refresh_items(connection: sqlite3.Connection, item_ids: Iterable[int], now: str) -> None:
     """Sets what follows from the files of an item: the name, the date and whether it is missing."""
     for item_id in item_ids:
@@ -126,7 +132,7 @@ def refresh_items(connection: sqlite3.Connection, item_ids: Iterable[int], now: 
             "SELECT name, taken_at, taken_from, missing_since FROM items WHERE id = ?", (item_id,)
         ).fetchone()
         name = basename(primary.rel_path)
-        taken_at = _local_time(primary.mtime_ns) if item["taken_from"] == "mtime" else item["taken_at"]
+        taken_at = local_time(primary.mtime_ns) if item["taken_from"] == "mtime" else item["taken_at"]
         missing_since = None if primary.present else item["missing_since"] or now
         if (name, taken_at, missing_since) != (item["name"], item["taken_at"], item["missing_since"]):
             connection.execute(
@@ -138,13 +144,6 @@ def refresh_items(connection: sqlite3.Connection, item_ids: Iterable[int], now: 
 def _files_of(connection: sqlite3.Connection, item_id: int) -> list[File]:
     rows = connection.execute(f"SELECT {FILE_COLUMNS} FROM files WHERE item_id = ?", (item_id,))
     return [File(*row) for row in rows]
-
-
-def _local_time(mtime_ns: int) -> str:
-    try:
-        return datetime.datetime.fromtimestamp(mtime_ns // 10**9).isoformat()
-    except ValueError, OverflowError, OSError:  # a damaged file system can have any number here
-        return "1970-01-01T00:00:00"
 
 
 def _add_file(connection: sqlite3.Connection, item_id: int, file: NewFile) -> None:
@@ -160,7 +159,7 @@ def _add_item(connection: sqlite3.Connection, jobs: Jobs, new: NewItem, now: str
     item_id = connection.execute(
         """INSERT INTO items(content_hash, media_type, name, name_sort, taken_at, taken_from, created_at)
            VALUES (?, ?, ?, ?, ?, 'mtime', ?) RETURNING id""",
-        (new.content_hash, new.media_type, name, name.casefold(), _local_time(first.mtime_ns), now),
+        (new.content_hash, new.media_type, name, name.casefold(), local_time(first.mtime_ns), now),
     ).fetchone()["id"]
     for file in new.files:
         _add_file(connection, item_id, file)
@@ -348,8 +347,6 @@ class Scanner:
         # A new item with a hash is not in a batch, because an urgent hash job could take its hash before.
         now_items = [*plan.splits, *(new for new in plan.new_items if new.content_hash)]
         later_items = [new for new in plan.new_items if not new.content_hash]
-        if plan.follow_up:
-            self._scan_soon(datetime.datetime.now())
 
         with self._db.write() as connection:
             self._check_still_valid(connection, job, known)
@@ -383,10 +380,13 @@ class Scanner:
                 # Until every file was compared, a file with a known name can be a different photo.
                 if not plan.follow_up and folder.id not in unreadable:
                     connection.execute("UPDATE folders SET previous_path = NULL WHERE id = ?", (folder.id,))
-            connection.execute(
-                "DELETE FROM folders WHERE active = 0 AND id NOT IN (SELECT folder_id FROM files)"
-            )
+            unused = "SELECT id FROM folders WHERE active = 0 AND id NOT IN (SELECT folder_id FROM files)"
+            connection.execute(f"DELETE FROM scan_issues WHERE folder_id IN ({unused})")
+            connection.execute(f"DELETE FROM folders WHERE id IN ({unused})")
         self._queue_left_work(job)
+        # Not before the end: a follow-up scan does nothing while this one still runs.
+        if plan.follow_up:
+            self._scan_soon(datetime.datetime.now())
 
     def _walk(self, job: Job, known: Known) -> _Walk:
         walk = _Walk()
@@ -507,11 +507,18 @@ class Scanner:
                 )
                 if changed.rowcount:
                     self._db.content_changed()
+                    if not detail:
+                        forget_failures(connection, folder.id)
 
     def _queue_left_work(self, job: Job) -> None:
         """Adds the jobs that are not there, for example because a file was offline or changed its time."""
-        no_job = """NOT EXISTS (SELECT 1 FROM jobs WHERE state IN ('queued', 'running')
-                      AND dedupe_key = '{}:' || i.id || ':' || i.revision)"""
+        self._forget_old_failures()
+        # Two searches, because each one has its own index.
+        no_job = " AND ".join(
+            f"""NOT EXISTS (SELECT 1 FROM jobs WHERE {state}
+                  AND dedupe_key = '{{0}}:' || i.id || ':' || i.revision)"""
+            for state in ("state IN ('queued', 'running')", "state = 'failed'")
+        )
         with self._db.read() as connection:
             ids = connection.execute(
                 f"""SELECT i.id FROM items i
@@ -526,6 +533,31 @@ class Scanner:
             with self._db.write() as connection:
                 for row in batch:
                     queue_work(connection, self._jobs, row["id"])
+
+    def _forget_old_failures(self) -> None:
+        """Lets a job run again if its file was changed after the failure, or after a day.
+
+        Not after a day if the job stopped the server.
+        """
+        with self._db.read() as connection:
+            rows = connection.execute(
+                """SELECT j.id, j.error, j.finished_at, d.path, f.rel_path
+                   FROM jobs j JOIN items i ON i.id = json_extract(j.payload, '$.item_id')
+                     JOIN files f ON f.item_id = i.id AND f.present = 1 JOIN folders d ON d.id = f.folder_id
+                   WHERE j.state = 'failed' AND d.state = 'ok'
+                     AND (j.kind = 'hash' OR j.kind = 'probe' AND i.error IS NULL)"""
+            ).fetchall()
+        again = set()
+        for row in rows:
+            failed_at = datetime.datetime.fromisoformat(row["finished_at"]).timestamp()
+            is_old = time.time() - failed_at > RETRY_SECONDS and row["error"] != INTERRUPTED
+            if is_old or int(changed_at(row["path"], row["rel_path"])) > failed_at:
+                again.add(row["id"])
+        for batch in batched(sorted(again), BATCH, strict=False):
+            with self._db.write() as connection:
+                connection.executemany(
+                    "DELETE FROM jobs WHERE id = ? AND state = 'failed'", [(id,) for id in batch]
+                )
 
     def hash(self, job: Job) -> None:
         """Hashes an item that has no hash yet, and merges it if another item has the same content."""

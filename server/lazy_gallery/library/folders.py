@@ -13,7 +13,7 @@ from ..db import Database, utc_now
 from ..errors import ApiError
 from ..jobs import Jobs
 from ..query import name_key, rename_folder
-from .scan import LOOKS_EMPTY, refresh_items, restart_scan
+from .scan import LOOKS_EMPTY, forget_failures, refresh_items, restart_scan
 from .source import BadFolder, overlaps, resolve_folder
 
 COLUMNS = """
@@ -98,6 +98,7 @@ def edit_folder(
                           state = 'ok', state_detail = NULL WHERE id = ?""",
                 (resolved, folder_id),
             )
+            forget_failures(connection, folder_id)
             restart_scan(connection, jobs)
         db.content_changed()
 

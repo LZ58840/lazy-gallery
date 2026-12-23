@@ -36,7 +36,10 @@ class ItemFile:
 
 
 def current_item(connection: sqlite3.Connection, item_id: int) -> int | None:
-    """The id of an item now, also from the old id of a merged item. None if there is no such item."""
+    """The id of an item now, also from the old id of a merged item. None if there is no such item.
+
+    Use it for every id that comes from a request, inside the same transaction.
+    """
     row = connection.execute(
         """SELECT id FROM items WHERE id = ?1
            UNION ALL SELECT item_id FROM item_redirects WHERE old_id = ?1""",

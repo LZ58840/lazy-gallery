@@ -315,3 +315,4 @@ def test_background_program_has_low_priority():
 def test_local_time(zone):
     stamp = datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC).timestamp()
     assert metadata.local_time(int(stamp * 10**9) + 999_999_999) == "2020-01-01T02:00:00"
+    assert metadata.local_time(2**80) == "1970-01-01T00:00:00"

@@ -5,7 +5,7 @@ import sqlite3
 
 from fastapi import APIRouter, Request
 
-from ..library.scan import resolve_id
+from ..library.item_files import current_item
 
 router = APIRouter()
 
@@ -68,7 +68,7 @@ def _failed_jobs(connection: sqlite3.Connection) -> list[dict]:
         item = None
         if item_id is not None:
             item = connection.execute(
-                "SELECT id, name FROM items WHERE id = ?", (resolve_id(connection, item_id),)
+                "SELECT id, name FROM items WHERE id = ?", (current_item(connection, item_id),)
             ).fetchone()
         failed.append(
             {
