@@ -51,3 +51,8 @@ test('an image can be ready, come later or have failed', async () => {
   answer(404, '')
   expect(await probeImage('/x')).toBe('failed')
 })
+
+test('an answer that breaks off is a failure', async () => {
+  answer(200, '{"items": [')
+  await expect(getItems('', { limit: 1 })).rejects.toThrow()
+})

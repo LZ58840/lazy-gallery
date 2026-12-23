@@ -178,7 +178,12 @@ async function send<T>(method: string, path: string, body?: unknown, signal?: Ab
     signal,
     keepalive: method === 'DELETE', // the end of a playback is sent while the page closes
   })
-  const answer = response.status === 204 ? undefined : await response.json().catch(() => undefined)
+  const answer =
+    response.status === 204
+      ? undefined
+      : await response.json().catch((reason: unknown) => {
+          if (response.ok) throw reason // the connection broke off, or the page is closing
+        })
   if (response.ok) return answer as T
   // The security checks of the server send {detail} instead of {error}.
   const { error, detail } = (answer ?? {}) as { error?: { code: string; message: string }; detail?: unknown }
