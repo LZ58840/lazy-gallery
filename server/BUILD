@@ -78,6 +78,7 @@ MEDIA = JOBS + [
 #   labels    "unit" or "media"
 #   deps, tools  other targets
 TESTS = {
+    "test_albums": {"srcs": SERVER},
     "test_backup": {"srcs": DB + ["README.md"]},
     "test_build_rules": {"srcs": ["scripts/check_build_rules.py"]},
     "test_db": {"srcs": DB + ["config.example.toml"]},
@@ -139,6 +140,7 @@ TESTS = {
         "labels": ["media"],
         "tools": ["//tools:ffmpeg"],
     },
+    "test_tags": {"srcs": SERVER},
     "test_thumbs": {
         "srcs": MEDIA + ["server/lazy_gallery/media/thumbs.py"],
         "fixtures": [

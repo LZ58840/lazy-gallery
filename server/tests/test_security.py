@@ -124,6 +124,11 @@ WRITES = [
     ("PATCH", "/api/folders/{folder_id}"),
     ("DELETE", "/api/folders/{folder_id}"),
     ("POST", "/api/folders/{folder_id}/confirm-empty"),
+    ("POST", "/api/items/tags"),
+    ("POST", "/api/albums"),
+    ("PATCH", "/api/albums/{album_id}"),
+    ("DELETE", "/api/albums/{album_id}"),
+    ("POST", "/api/albums/{album_id}/items"),
 ]
 
 
@@ -315,7 +320,7 @@ def test_only_folder_routes_accept_a_path(app, client, library):
         for route in iter_route_contexts(app.routes)
         for parameter in re.findall("{([^}]+)}", route.path)
     }
-    assert {name for _, name in parameters} <= {"folder_id", "item", "item_id", "token", "n"}
+    assert {name for _, name in parameters} <= {"album_id", "folder_id", "item", "item_id", "token", "n"}
     library.write("a/x.jpg", "x")
     library.write("secret/hidden.jpg", "secret")
     library.add("a")
