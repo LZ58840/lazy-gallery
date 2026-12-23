@@ -68,3 +68,20 @@ target(
     driver = "scratch",
     env = "npm_config_cache",
 )
+
+# fonts-conf prints the path of a font configuration that names only fonts from the pinned
+# commit. Without one Chromium draws no text or stops, and this machine has none:
+#   export FONTCONFIG_FILE="$(fonts-conf)"
+target(
+    name = "fonts",
+    driver = "nix",
+    nixpkgs = NIXPKGS,
+    packages = [
+        """(pkgs.writeShellScriptBin "fonts-conf" "echo ${pkgs.makeFontsConf {
+      fontDirectories = [ pkgs.dejavu_fonts ];
+      impureFontDirectories = [ ];
+      includes = [ "${pkgs.fontconfig.out}/etc/fonts/conf.d" ];
+    }}")""",
+    ],
+    programs = ["fonts-conf"],
+)

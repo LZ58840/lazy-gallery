@@ -104,11 +104,14 @@ target(
         "//tools:python",
         "//third_party/py:site",
         "//third_party/py:site_dev",
-    ],
+    ] + ["//fixtures:" + family for family in {f: None for row in TESTS.values() for f in row.get(
+        "fixtures",
+        [],
+    )}],
     tools = ["//tools:ffmpeg"],
     run = """
 export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$HEPH_ROOT/server:$WORKSPACE_ROOT/third_party/py/site_dev"
-export LG_SITE="$WORKSPACE_ROOT/third_party/py/site"
+export LG_FIXTURES="$WORKSPACE_ROOT/fixtures" LG_SITE="$WORKSPACE_ROOT/third_party/py/site"
 exec "$WORKSPACE_ROOT/tools/python/bin/python3" -m pytest -c "$HEPH_ROOT/pytest.ini" --rootdir "$HEPH_ROOT" "$@"
 """,
 )

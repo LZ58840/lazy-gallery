@@ -31,7 +31,10 @@ uv --no-config --project "$ws" export --offline --locked --no-emit-project --no-
 uv --no-config pip install --python "$ws/tools/python/bin/python3" --no-python-downloads \
   --target {name} --require-hashes --only-binary :all: --link-mode copy -r {req}.txt
 # Launcher scripts name a sandbox path, so remove them. Native programs such as ruff stay.
-for f in {name}/bin/*; do if [ "$(head -c 2 "$f")" = '#!' ]; then rm "$f"; fi; done
+# Remove their hashes too, or the output differs in every checkout.
+for f in {name}/bin/*; do
+  if [ "$(head -c 2 "$f")" = '#!' ]; then rm "$f"; sed -i "/bin.$(basename "$f"),/d" {name}/*.dist-info/RECORD; fi
+done
 """.format(name = name, req = req) + no_paths(name),
         out = name + "/",
         cache = BIG,

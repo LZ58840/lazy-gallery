@@ -10,6 +10,7 @@ target(
         "//tools:uv",
         "//tools:ffmpeg",
         "//tools:chromium",
+        "//tools:fonts",
         "//tools:python",
         "//third_party/py:site",
         "//third_party/py:site_dev",

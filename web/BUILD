@@ -107,12 +107,13 @@ SPECS = {}
         "//tools:node",
         "//tools:ffmpeg",
         "//tools:chromium",
+        "//tools:fonts",
     ],
     run = SETUP + """
 TMPDIR=$(mktemp -d -p /tmp lg.XXXXXX); export TMPDIR
 trap 'rm -rf "$TMPDIR"' EXIT
 export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$ws/server:$ws/third_party/py/site" LG_PYTHON="$ws/tools/python/bin/python3"
-export LG_DIST="$ws/web/dist" LG_FIXTURES="$ws/fixtures" LG_CHROMIUM="$(command -v chromium)"
+export LG_DIST="$ws/web/dist" LG_FIXTURES="$ws/fixtures" LG_CHROMIUM="$(command -v chromium)" FONTCONFIG_FILE="$(fonts-conf)"
 node node_modules/@playwright/test/cli.js test --config "$ws/web/playwright.config.ts" "e2e/%s.spec.ts"
 """ % spec,
     failure_out = {"results": "test-results/"},
