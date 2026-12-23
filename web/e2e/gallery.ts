@@ -1,8 +1,19 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { test as base, expect, type Page } from '@playwright/test'
 import type { ItemPage, SourceFolder, Status } from '../src/api'
@@ -13,6 +24,12 @@ const JPEG = Buffer.from(
   'base64',
 )
 
+function program(name: string): string {
+  const folder = process.env.PATH!.split(delimiter).find((folder) => existsSync(join(folder, name)))
+  if (!folder) throw new Error(`${name} is not on PATH.`)
+  return join(folder, name)
+}
+
 /** A real server with its own app home, and a folder for media. */
 export class Gallery {
   readonly root = realpathSync(mkdtempSync(join(tmpdir(), 'gallery-')))
@@ -21,13 +38,19 @@ export class Gallery {
   url = ''
   #server: ChildProcess | undefined
   #log = ''
+  readonly #bin = join(this.root, 'bin')
 
-  async start(): Promise<void> {
+  /** `config` is the content of config.toml. */
+  async start(config = ''): Promise<void> {
     mkdirSync(this.media)
+    mkdirSync(this.home)
+    mkdirSync(this.#bin)
+    writeFileSync(join(this.home, 'config.toml'), config)
+    this.ffmpeg()
     const options = ['-m', 'lazy_gallery', '--home', this.home, '--host', '127.0.0.1', '--port', '0']
     const server = spawn(process.env.LG_PYTHON!, [...options, '--dist', process.env.LG_DIST!], {
       // HOME is the first folder in the folder browser. Times of files are read in this time zone.
-      env: { ...process.env, HOME: this.media, TZ: 'UTC' },
+      env: { ...process.env, HOME: this.media, TZ: 'UTC', PATH: this.#bin + delimiter + process.env.PATH },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     this.#server = server
@@ -75,6 +98,29 @@ export class Gallery {
     mkdirSync(dirname(file), { recursive: true })
     copyFileSync(join(process.env.LG_FIXTURES!, name), file)
     utimesSync(file, new Date(taken), new Date(taken))
+  }
+
+  /** The server runs these shell lines before each conversion of a video. "$real" is the real ffmpeg. */
+  ffmpeg(lines = ''): void {
+    const script = join(this.#bin, 'ffmpeg.new')
+    writeFileSync(
+      script,
+      `#!${program('bash')}
+real=${program('ffmpeg')}
+case "$*" in *" -f hls "*|*" video.mp4") echo "$*" >> ${join(this.root, 'conversions')}
+${lines}
+esac
+exec "$real" "$@"
+`,
+      { mode: 0o755 },
+    )
+    renameSync(script, join(this.#bin, 'ffmpeg'))
+  }
+
+  /** How many conversions of videos have started. */
+  conversions(): number {
+    const log = join(this.root, 'conversions')
+    return existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').length : 0
   }
 
   async api<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -136,11 +182,12 @@ export class Gallery {
 }
 
 /** Every test fails on an error in the page and on anything that the security policy blocks. */
-export const test = base.extend<{ gallery: Gallery; watch: void }>({
-  gallery: async ({}, use) => {
+export const test = base.extend<{ config: string; gallery: Gallery; watch: void }>({
+  config: ['', { option: true }],
+  gallery: async ({ config }, use) => {
     const gallery = new Gallery()
     try {
-      await gallery.start()
+      await gallery.start(config)
       await use(gallery)
     } finally {
       await gallery.stop()

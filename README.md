@@ -75,6 +75,9 @@ the command at the top of that file.
 | One test file | `heph run //server:pytest -- server/tests/test_jobs.py` |
 | Fix the format | `heph run fix //...` |
 
+To test the HLS player of the browser itself, for example on an iPad, add `native=1` to the address of a
+video, as in `/item/5?native=1`. The page then does not use hls.js.
+
 These commands use the app home and the ports in `.env`. They refuse to use the real library in
 `~/.local/share/lazy-gallery`. Only `//:serve` with `--home` opens it. `//:dev` and `//:serve` use the
 same port, so run one at a time. `//:dev` listens only on this machine.

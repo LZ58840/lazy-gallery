@@ -94,7 +94,7 @@ SPECS = {
     "grid": {},
     "layout": {},
     "playback": {
-        "fixtures": ["direct"],
+        "fixtures": ["direct", "remux", "mpeg4", "mpeg2_long", "edge_frame"],
         "media": True,
     },
     "scan": {},
