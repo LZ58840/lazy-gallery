@@ -86,6 +86,13 @@ TESTS = {
         ],
     },
     "test_jobs": {"srcs": JOBS},
+    "test_query": {
+        "srcs": [
+            "server/lazy_gallery/__init__.py",
+            "server/lazy_gallery/query.py",
+            "server/lazy_gallery/schema/*.sql",
+        ],
+    },
     "test_schedule": {"srcs": JOBS},
     "test_security": {"srcs": SERVER},
 }
