@@ -26,6 +26,7 @@ from .db import Database, make_backup
 from .errors import add_error_handlers
 from .jobs import Jobs
 from .library.metadata import probe_item
+from .library.scan import Scanner
 from .media.thumbs import make_display, make_thumb
 from .schedule import Schedule
 from .security import Security
@@ -59,6 +60,9 @@ def create_app(config: Config, dist: Path | None = None) -> FastAPI:
     jobs.register("thumb", lambda job: make_thumb(db, config, job))
     jobs.register("display", lambda job: make_display(db, config, job))
     schedule = Schedule(db, jobs, config)
+    scanner = Scanner(db, jobs, config, schedule.scan_soon)
+    jobs.register("scan", scanner.scan)
+    jobs.register("hash", scanner.hash)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

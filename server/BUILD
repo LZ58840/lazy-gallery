@@ -86,6 +86,7 @@ TESTS = {
         "deps": ["//third_party/py:site"],
         "tools": ["//tools:ffmpeg"],
     },
+    "test_folders": {"srcs": SERVER},
     "test_identity": {
         "srcs": [
             "server/lazy_gallery/__init__.py",
@@ -129,8 +130,15 @@ TESTS = {
             "server/lazy_gallery/media/ranges.py",
         ],
     },
+    "test_scan": {"srcs": SERVER},
     "test_schedule": {"srcs": JOBS},
     "test_security": {"srcs": SERVER},
+    "test_source_readonly": {
+        "srcs": SERVER,
+        "fixtures": ["copies", "direct", "hostile", "photos"],
+        "labels": ["media"],
+        "tools": ["//tools:ffmpeg"],
+    },
     "test_thumbs": {
         "srcs": MEDIA + ["server/lazy_gallery/media/thumbs.py"],
         "fixtures": [

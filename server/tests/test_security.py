@@ -1,6 +1,9 @@
 import contextlib
+import os
 import re
 import socket
+import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -16,6 +19,13 @@ from lazy_gallery import __main__ as main_module
 from lazy_gallery.app import create_app
 from lazy_gallery.config import Config
 from lazy_gallery.errors import ApiError
+from lazy_gallery.library.source import (
+    OutsideSource,
+    content_type,
+    ffmpeg_input,
+    list_folder,
+    open_source,
+)
 from lazy_gallery.security import HEADERS, Security, same_origin
 
 MACHINE = socket.gethostname()
@@ -108,7 +118,13 @@ def test_lan_and_vpn_clients_allowed(tmp_path):
     app.state.db.close()
 
 
-WRITES = [("POST", "/api/scans")]
+WRITES = [
+    ("POST", "/api/scans"),
+    ("POST", "/api/folders"),
+    ("PATCH", "/api/folders/{folder_id}"),
+    ("DELETE", "/api/folders/{folder_id}"),
+    ("POST", "/api/folders/{folder_id}/confirm-empty"),
+]
 
 
 def test_every_write_route_is_in_the_list(app):
@@ -292,18 +308,178 @@ def test_streamed_response_is_not_buffered(app):
         assert answer.headers["X-Content-Type-Options"] == "nosniff"
 
 
-def test_scan_and_status(app, client, run_jobs):
-    ran = []
-    app.state.jobs.register("scan", lambda job: ran.append(job.id))
-    first = client.post("/api/scans").json()
-    assert client.post("/api/scans").json() == first
-    assert client.get("/api/status").json()["jobs"]["queued"] == {"scan": 1}
-    run_jobs(app.state.jobs)
-    assert ran == [first["job_id"]]
-    assert client.get("/api/status").json() == {
-        "jobs": {"queued": {}, "running": [], "failed_count": 0, "failed": []},
-        "cache": {"bytes": 0, "limit_bytes": 50 * 10**9},
+def test_only_folder_routes_accept_a_path(app, client, library):
+    """No other route opens or lists a path from a request."""
+    parameters = {
+        (route.path, parameter)
+        for route in iter_route_contexts(app.routes)
+        for parameter in re.findall("{([^}]+)}", route.path)
     }
+    assert {name for _, name in parameters} <= {"folder_id", "item", "item_id", "token", "n"}
+    library.write("a/x.jpg", "x")
+    library.write("secret/hidden.jpg", "secret")
+    library.add("a")
+    library.scan()
+    for folder in ("a/../secret", str(library.root / "secret"), "a//", "../secret"):
+        for path in ("/api/folders/tree", "/api/items"):
+            answer = client.get(path, params={"folder": folder})
+            assert "hidden" not in answer.text
+            assert "secret" not in str(answer.json().get("folders", ""))
+
+
+def test_folder_browser_lists_folders_only(client, tmp_path):
+    (tmp_path / "folder").mkdir()
+    (tmp_path / "secret.txt").write_text("secret")
+    answer = client.get("/api/server-folders", params={"path": str(tmp_path)})
+    assert answer.json()["folders"] == [
+        {"name": name, "path": str(tmp_path / name)} for name in ("folder", "home")
+    ]
+    assert "secret" not in answer.text
+
+
+def test_folder_browser_needs_header(app):
+    plain = TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1))
+    for headers in ({}, {"X-Lazy-Gallery": "0"}):
+        answer = plain.get("/api/server-folders", params={"path": "/"}, headers=headers)
+        assert (answer.status_code, answer.json()["error"]["code"]) == (403, "missing_header")
+    assert plain.get("/api/server-folders", headers={"X-Lazy-Gallery": "1"}).status_code == 200
+
+
+def test_symlink_escape_not_indexed(library):
+    library.write("outside/secret.jpg", "secret")
+    library.write("a/x.jpg", "x")
+    (library.root / "a/file.jpg").symlink_to(library.root / "outside/secret.jpg")
+    (library.root / "a/folder").symlink_to(library.root / "outside")
+    (library.root / "a/loop").symlink_to(library.root / "a")
+    os.mkfifo(library.root / "a/pipe.jpg")
+    library.add("a")
+    library.scan()
+    assert library.names() == ["x.jpg"]
+
+
+def test_symlink_swapped_after_scan_is_refused(library):
+    library.write("outside/x.jpg", "x")
+    library.write("a/sub/x.jpg", "x")
+    library.add("a")
+    library.scan()
+    root = library.root / "a"
+    with open_source(root, "sub/x.jpg") as file:
+        assert file.read() == b"x"
+    (root / "sub/x.jpg").unlink()
+    (root / "sub/x.jpg").symlink_to(library.root / "outside/x.jpg")
+    for refused in (open_source, ffmpeg_input):
+        with pytest.raises(OutsideSource):
+            refused(root, "sub/x.jpg")
+    (root / "sub/x.jpg").unlink()
+    (root / "sub").rmdir()
+    (root / "sub").symlink_to(library.root / "outside")
+    for refused in (open_source, ffmpeg_input, list_folder):
+        with pytest.raises(OutsideSource):
+            refused(root, "sub" if refused is list_folder else "sub/x.jpg")
+    for path in ("../outside/x.jpg", str(library.root / "outside/x.jpg")):
+        with pytest.raises(OutsideSource):
+            open_source(root, path)
+    library.hash_all()
+    assert library.value("SELECT content_hash FROM items") is None
+
+
+def test_hostile_filenames(library):
+    names = ["-i.mp4", "a;b.mp4", "$(x).mp4", "%d.mp4", "new\nline.mp4", "<b>.mp4", "concat:x.mp4"]
+    for name in names:
+        library.write(f"a/{name}", name)
+    library.add("a")
+    library.scan()
+    library.hash_all()
+    assert library.names() == sorted(names)
+    assert not library.failed()
+    for name in names:
+        # One argument, which starts with the protocol and an absolute path.
+        assert ffmpeg_input(library.root / "a", name) == f"file:{library.root}/a/{name}"
+        assert content_type(name) == "video/mp4"
+
+
+def test_scan_and_status(app, client, library):
+    empty = client.get("/api/status").json()
+    change = empty.pop("change")
+    assert empty == {
+        "scan": None,
+        "jobs": {},
+        "failed_jobs": [],
+        "issues": [],
+        "issue_count": 0,
+        "cache": {"bytes": 0, "limit_bytes": 50 * 10**9, "grace_bytes": 20 * 10**9},
+        "folders": 0,
+        "items": 0,
+        "slideshow_seconds": 5,
+    }
+    first = client.post("/api/scans")
+    assert first.status_code == 202
+    assert client.post("/api/scans").json() == first.json()
+    status = client.get("/api/status").json()
+    assert status["scan"] == {"state": "queued", "progress": None}
+    assert status["jobs"] == {"scan": {"queued": 1, "running": 0, "failed": 0}}
+    library.write("a/x.jpg", "x")
+    library.write("a/zero.jpg", "")
+    library.add("a")
+    library.scan()
+    library.run(
+        "UPDATE jobs SET state = 'failed', error = 'broken', finished_at = 'then' WHERE kind = 'probe'"
+    )
+    status = client.get("/api/status").json()
+    assert status["change"] > change
+    assert (status["folders"], status["items"], status["scan"]) == (1, 1, None)
+    assert status["failed_jobs"] == [
+        {
+            "kind": "probe",
+            "item_id": library.item("a/x.jpg"),
+            "name": "x.jpg",
+            "error": "broken",
+            "finished_at": "then",
+        }
+    ]
+    [issue] = status["issues"]
+    assert (issue["folder"], issue["rel_path"], issue["kind"]) == ("a", "zero.jpg", "empty_file")
+    assert issue["first_seen_at"].endswith("Z")
+    assert status["issue_count"] == 1
+
+
+def start_server(home):
+    command = [
+        sys.executable,
+        "-m",
+        "lazy_gallery",
+        "--home",
+        str(home),
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "0",
+    ]
+    return subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def test_second_server_on_one_home_is_refused(tmp_path):
+    first = start_server(tmp_path)
+    try:
+        assert first.stdout.readline().startswith("Lazy Gallery: http://")
+        second = start_server(tmp_path)
+        _, message = second.communicate(timeout=20)
+        assert second.returncode == 1
+        assert message.strip() == (
+            f"Another Lazy Gallery server uses {tmp_path}. Stop it first, or use another --home."
+        )
+        # An update of the database works beside a server.
+        update = [sys.executable, "-m", "lazy_gallery.db", str(tmp_path)]
+        subprocess.run(update, check=True, timeout=20, stdout=subprocess.DEVNULL)
+    finally:
+        first.kill()  # also a crash frees the home
+        first.communicate(timeout=20)
+    third = start_server(tmp_path)
+    try:
+        assert third.stdout.readline().startswith("Lazy Gallery: http://")
+    finally:
+        third.terminate()
+        third.communicate(timeout=20)
 
 
 def test_both_sockets_use_one_port_and_the_real_address_is_printed(capsys):
