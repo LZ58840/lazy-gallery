@@ -12,8 +12,45 @@
     month: boolean
     tabStop: boolean
     onfocus: () => void
+    selected: boolean
+    /** At least one item is selected. A plain click then selects too. */
+    selecting: boolean
+    /** `range`: everything from the last selected item to this one. */
+    onselect: (range: boolean) => void
   }
-  let { item, search, month, tabStop, onfocus }: Props = $props()
+  let { item, search, month, tabStop, onfocus, selected, selecting, onselect }: Props = $props()
+
+  // A long press with a finger selects. A scroll or a second finger ends it.
+  const LONG_PRESS_MS = 450
+  const MOVED_PX = 10
+  let press: ReturnType<typeof setTimeout> | undefined
+  let touching = false
+  let selectedByPress = false
+  let at = [0, 0]
+  const release = () => clearTimeout(press)
+
+  function down(event: PointerEvent) {
+    release()
+    touching = event.pointerType === 'touch'
+    selectedByPress = false
+    if (!touching || !event.isPrimary) return
+    at = [event.clientX, event.clientY]
+    press = setTimeout(() => {
+      selectedByPress = true
+      onselect(false)
+    }, LONG_PRESS_MS)
+  }
+  function move(event: PointerEvent) {
+    if (Math.hypot(event.clientX - at[0]!, event.clientY - at[1]!) > MOVED_PX) release()
+  }
+  function click(event: MouseEvent) {
+    const range = event.shiftKey
+    const select = range || event.ctrlKey || event.metaKey || selecting
+    if (!select && !selectedByPress) return
+    event.preventDefault() // the link does not open
+    if (!selectedByPress) onselect(range)
+    selectedByPress = false
+  }
 
   const src = $derived(thumbUrl(item))
   let failed = $state('') // the address that failed. A new revision tries again.
@@ -25,13 +62,29 @@
       formatTime(item.taken_at),
       item.copies > 1 ? `${item.copies} copies` : '',
       failed === src ? 'no preview' : '',
+      selected ? 'selected' : '',
     ]
       .filter(Boolean)
       .join(', '),
   )
 </script>
 
-<a href={itemHref(item.id, search)} data-id={item.id} aria-label={label} tabindex={tabStop ? 0 : -1} {onfocus}>
+<div class={["tile", { selected, selecting }]}>
+<a
+  href={itemHref(item.id, search)}
+  data-id={item.id}
+  aria-label={label}
+  tabindex={tabStop ? 0 : -1}
+  draggable="false"
+  {onfocus}
+  onclick={click}
+  onpointerdown={down}
+  onpointermove={move}
+  onpointerup={release}
+  onpointercancel={release}
+  oncontextmenu={(event) => touching && event.preventDefault()}
+  {@attach () => release}
+>
   {#if failed === src}
     <span class="failed"><Icon name="broken" /><span class="file">{item.name}</span></span>
   {:else}
@@ -43,17 +96,89 @@
   {/if}
   {#if item.copies > 1}<span class="tag copies"><Icon name="copies" size={12} />{item.copies}</span>{/if}
 </a>
+<!-- The keyboard has Space for this, so the button is not one more stop for each item. -->
+<button
+  type="button"
+  tabindex="-1"
+  aria-label="Select {item.name}"
+  aria-pressed={selected}
+  onclick={(event) => onselect(event.shiftKey)}><span><Icon name="check" size={16} /></span></button
+>
+</div>
 
 <style>
-  a {
+  .tile {
     position: relative;
-    display: block;
     min-width: 0;
+    background: var(--tile);
+  }
+  .selected {
+    background: var(--accent);
+  }
+  .selected a {
+    inset: 7px;
+    border-radius: 6px;
+  }
+  button {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+  }
+  button span {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    background: rgb(12 14 15 / 0.45);
+    color: #fff;
+  }
+  .tile:not(.selected) button :global(svg) {
+    opacity: 0;
+  }
+  button:hover :global(svg) {
+    opacity: 0.8;
+  }
+  .selected button span {
+    border-color: var(--on-accent);
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  /* A finger has the long press first. Otherwise a tap near the corner would select by accident. */
+  .tile:not(.selecting) button {
+    display: none;
+  }
+  @media (hover: hover) {
+    .tile:not(.selecting) button {
+      display: grid;
+      opacity: 0;
+    }
+    .tile:hover button,
+    .tile:focus-within button {
+      opacity: 1;
+    }
+  }
+  a {
+    position: absolute;
+    inset: 0;
+    display: block;
     overflow: hidden;
     object-fit: cover;
     background: var(--tile);
     color: var(--text);
     text-decoration: none;
+    user-select: none;
+    -webkit-user-select: none;
     -webkit-touch-callout: none;
   }
   a:focus-visible {

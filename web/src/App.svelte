@@ -3,6 +3,7 @@
   import { offline, status } from './lib/status'
   import { withValues } from './filter'
   import { navigate, route, type View } from './router'
+  import Albums from './views/Albums.svelte'
   import Folders from './views/Folders.svelte'
   import Grid from './views/Grid.svelte'
   import Play from './views/Play.svelte'
@@ -11,6 +12,7 @@
 
   const LINKS: { href: string; view: View; icon: IconName; label: string }[] = [
     { href: '/', view: 'grid', icon: 'library', label: 'Library' },
+    { href: '/albums', view: 'albums', icon: 'album', label: 'Albums' },
     { href: '/folders', view: 'folders', icon: 'folder', label: 'Folders' },
     { href: '/status', view: 'status', icon: 'status', label: 'Status' },
   ]
@@ -43,6 +45,8 @@
       </div>
     {:else if grid}
       <Grid {search} {covered} />
+    {:else if $route.view === 'albums'}
+      <Albums />
     {:else if $route.view === 'folders'}
       <Folders />
     {:else if $route.view === 'status'}

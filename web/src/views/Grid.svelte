@@ -6,9 +6,11 @@
   import FilterBar from '../components/FilterBar.svelte'
   import Icon from '../components/Icon.svelte'
   import Notice from '../components/Notice.svelte'
+  import SelectionBar from '../components/SelectionBar.svelte'
   import Tile from '../components/Tile.svelte'
   import { countActive, readControls } from '../filter'
   import { formatLongMonth } from '../lib/format'
+  import { idsBetween } from '../lib/selection'
   import { status } from '../lib/status'
   import * as virtual from '../lib/virtual'
   import { leaving, navigate, remember, route, type EntryState } from '../router'
@@ -19,6 +21,8 @@
   const PAGE = 200
   const LARGE_PAGE = 500
   const SETTLED_MS = 200
+  /** Room for the selection bar, which lies over the lower edge of the grid. */
+  const SELECTION_BAR = 130
 
   /** The first visible item, and how many pixels of its row are above the edge. */
   interface Anchor {
@@ -37,6 +41,8 @@
   let error = $state('')
   let unavailable = $state.raw<SourceFolder[]>([])
   let focused = $state(0)
+  let selected = $state.raw<ReadonlySet<number>>(new Set())
+  let lastSelected: number | null = null // where a range begins
 
   /** Requests for one view. A new view or a refresh stops them. */
   let task = new AbortController()
@@ -266,6 +272,8 @@
     untrack(() => {
       const { around, offset = 0 } = get(route).state as EntryState
       count = null
+      selected = new Set()
+      lastSelected = null
       void open(get(route).view === 'grid' && around ? { around, offset } : null)
     })
   })
@@ -283,13 +291,40 @@
       await tick()
       await resize()
       if (focused && document.activeElement === document.body) focusItem(focused)
+      refreshIfChanged() // tags can have changed in the viewer
     })
   })
+
+  /** `range`: everything from the last selected item to this one. */
+  async function select(id: number, range: boolean) {
+    const view = search
+    if (!selected.size) lastSelected = null
+    if (range && loaded && lastSelected !== null) {
+      try {
+        const ids = await idsBetween(search, loaded, lastSelected, id)
+        if (search !== view) return
+        selected = new Set([...selected, ...ids])
+      } catch (reason) {
+        if (search === view) lines = [`The range was not selected. ${errorText(reason)}`]
+        return
+      }
+    } else {
+      const next = new Set(selected)
+      if (!next.delete(id)) next.add(id)
+      selected = next
+    }
+    lastSelected = id
+  }
 
   const focusItem = (id: number) =>
     grid.querySelector<HTMLElement>(`[data-id="${id}"]`)?.focus({ preventScroll: true })
 
   async function onkeydown(event: KeyboardEvent) {
+    if (event.key === ' ' && focused && !event.ctrlKey && (event.target as Element).matches('[data-id]')) {
+      event.preventDefault()
+      void select(focused, event.shiftKey)
+      return
+    }
     const steps: Record<string, number> = {
       ArrowLeft: -1,
       ArrowRight: 1,
@@ -305,7 +340,7 @@
     if (!item) return
     focused = item.id
     const rowTop = Math.floor(index / layout.columns) * layout.row
-    const free = height - bar.getBoundingClientRect().bottom
+    const free = height - bar.getBoundingClientRect().bottom - (selected.size ? SELECTION_BAR : 0)
     if (rowTop < top) scrollBy({ top: rowTop - top, behavior: 'instant' })
     else if (rowTop + layout.row > top + free) {
       scrollBy({ top: rowTop + layout.row - top - free, behavior: 'instant' })
@@ -345,13 +380,24 @@
   >
     {#each visible as { index, item, month } (item?.id ?? -index - 1)}
       {#if item}
-        <Tile {item} {search} {month} tabStop={item.id === tabStop} onfocus={() => (focused = item.id)} />
+        <Tile
+          {item}
+          {search}
+          {month}
+          tabStop={item.id === tabStop}
+          onfocus={() => (focused = item.id)}
+          selected={selected.has(item.id)}
+          selecting={selected.size > 0}
+          onselect={(range) => select(item.id, range)}
+        />
       {:else}
         <div class="plain"></div>
       {/if}
     {/each}
   </div>
 </section>
+{#if selected.size}<div style:height="{SELECTION_BAR}px"></div>{/if}
+<SelectionBar bind:selected {search} {count} {covered} />
 
 {#if error}
   <div class={["message", { floating: loaded }]} role="alert">

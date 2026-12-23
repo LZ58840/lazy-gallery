@@ -60,9 +60,43 @@ test('a valid value that does not exist matches nothing and says so', async ({ p
   await page.goto(`${gallery.url}/?tag=unknown`)
   await expect(page.getByRole('heading', { name: 'Nothing matches these filters' })).toBeVisible()
   await expect(page.getByText('There is no tag “unknown”.')).toBeVisible()
-  // The filter has no control yet, so its label removes it.
   await page.getByRole('button', { name: 'Remove filter Tag unknown' }).click()
   await expect(tiles(page)).toHaveCount(3)
+})
+
+test('tags and an album survive a second browser, and an unknown album says so', async ({ page, gallery, browser }) => {
+  gallery.photos('one', 3)
+  await gallery.add('one')
+  const ids = [await gallery.id('0000.jpg'), await gallery.id('0001.jpg')]
+  await gallery.api('POST', '/api/items/tags', { item_ids: ids, add: ['a & b', 'Größe'] })
+  await gallery.api('POST', '/api/items/tags', { item_ids: [ids[1]], add: ['x+y'] })
+  const { id } = await gallery.api<{ id: number }>('POST', '/api/albums', { name: 'Best', kind: 'manual', item_ids: ids })
+  await page.goto(gallery.url)
+  await page.getByRole('button', { name: 'Album: All albums' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Best 2' }).click()
+  for (const [tag, rule] of [['a & b', 'All of'], ['Größe', 'Any of'], ['x+y', 'None of']] as const) {
+    await page.getByRole('button', { name: /^(Tags|\d tags?)$/ }).click()
+    await page.getByRole('option', { name: tag }).click()
+    await page.getByRole('group', { name: `Rule for ${tag}` }).getByText(rule).click()
+    await page.keyboard.press('Escape')
+  }
+  await expect.poll(() => visibleNames(page)).toEqual(['0000.jpg'])
+
+  const second = await browser.newContext()
+  const other = await second.newPage()
+  await other.goto(page.url())
+  await expect.poll(() => visibleNames(other)).toEqual(['0000.jpg'])
+  await expect(other.getByRole('button', { name: 'Album: Best' })).toBeVisible()
+  await expect(other.getByRole('button', { name: 'Remove filter Without x+y' })).toBeVisible()
+  await second.close()
+
+  await page.goBack()
+  await expect(page.getByRole('button', { name: 'Remove filter Tag x+y' })).toBeVisible()
+  await expect.poll(() => visibleNames(page)).toEqual(['0001.jpg'])
+
+  await page.goto(`${gallery.url}/?album=${id + 7}`)
+  await expect(page.getByText(`There is no album with the number ${id + 7}.`)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Album: Unknown album' })).toBeVisible()
 })
 
 test('an unknown page offers the library', async ({ page, gallery }) => {

@@ -3,7 +3,7 @@ import { flushSync } from 'svelte'
 import { writable } from 'svelte/store'
 import { withValues } from './filter'
 
-export type View = 'grid' | 'viewer' | 'play' | 'folders' | 'status' | 'unknown'
+export type View = 'grid' | 'viewer' | 'play' | 'albums' | 'folders' | 'status' | 'unknown'
 
 /** What a history entry remembers besides its address. */
 export interface EntryState {
@@ -27,7 +27,7 @@ export interface Route {
 
 export function parseRoute(path: string, search: string, state: unknown = null): Route {
   const item = /^\/item\/(\d{1,15})\/?$/.exec(path)
-  const names: Record<string, View> = { '/': 'grid', '/play': 'play', '/folders': 'folders', '/status': 'status' }
+  const names: Record<string, View> = { '/': 'grid', '/play': 'play', '/albums': 'albums', '/folders': 'folders', '/status': 'status' }
   return {
     view: item ? 'viewer' : (names[path.replace(/(.)\/$/, '$1')] ?? 'unknown'),
     id: Number(item?.[1] ?? 0),

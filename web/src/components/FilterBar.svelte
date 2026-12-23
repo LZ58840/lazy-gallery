@@ -1,12 +1,16 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity'
-  import { getFolderTree, type Order, type SortKey } from '../api'
+  import { errorText, getFolderTree, saveView, type Order, type SortKey } from '../api'
   import { countActive, readControls, withoutPair, withSort, withValues } from '../filter'
-  import { formatNumber, plural } from '../lib/format'
+  import { plural } from '../lib/format'
   import { navigate, startShow } from '../router'
+  import { refreshStatus } from '../lib/status'
+  import AlbumName from './AlbumName.svelte'
+  import AlbumPicker from './AlbumPicker.svelte'
   import FolderBrowser from './FolderBrowser.svelte'
   import Icon from './Icon.svelte'
   import Modal from './Modal.svelte'
+  import TagFilter from './TagFilter.svelte'
 
   interface Props {
     search: string
@@ -23,10 +27,10 @@
   const sort = $derived(
     `${sorted?.sort ?? controls.sort ?? 'date'} ${sorted?.order ?? controls.order ?? 'desc'}`,
   )
-  const small = new MediaQuery('max-width: 899px')
+  const small = new MediaQuery('max-width: 1279px')
 
   let sheet = $state(false)
-  let choosing = $state(false)
+  let choosing = $state<'folder' | 'album' | 'tags' | 'save' | null>(null)
   let folder = $state<string | null>(null)
   const id = $props.id()
 
@@ -41,7 +45,7 @@
     ['name asc', 'Name, A to Z'],
     ['name desc', 'Name, Z to A'],
   ]
-  const LABELS: Record<string, string> = { album: 'Album', tag: 'Tag', any: 'Any of', not: 'Without' }
+  const LABELS = { tag: 'Tag', any: 'Any of', not: 'Without' }
 
   const show = (next: string, replace = false) => next !== search && navigate(`/${next}`, {}, { replace })
 
@@ -58,9 +62,30 @@
     show(withSort(search, key, order))
   }
 
-  function chooseFolder(value: string | null) {
-    choosing = false
-    show(withValues(search, { folder: value }))
+  function choose(values: { folder: string | null } | { album: string | null }) {
+    choosing = null
+    show(withValues(search, values))
+  }
+
+  let name = $state('')
+  let problem = $state('')
+  let saving = $state(false)
+  async function save(event: SubmitEvent) {
+    event.preventDefault()
+    if (saving) return
+    saving = true
+    problem = ''
+    try {
+      const album = await saveView(name.trim(), search)
+      choosing = null
+      sheet = false
+      void refreshStatus()
+      show(`?album=${album.id}`)
+    } catch (reason) {
+      problem = errorText(reason)
+    } finally {
+      saving = false
+    }
   }
 </script>
 
@@ -85,8 +110,16 @@
     aria-label="Folder: {controls.folder ?? 'all folders'}"
     onclick={() => {
       folder = controls.folder
-      choosing = true
+      choosing = 'folder'
     }}><Icon name="folder" size={18} /><span>{controls.folder ?? 'All folders'}</span></button
+  >
+  <button class={["field folder", { on: controls.album }]} type="button" onclick={() => (choosing = 'album')}
+    ><Icon name="album" size={18} /><span
+      ><span class="visually-hidden">{'Album: '}</span>{#if controls.album}<AlbumName album={controls.album} />{:else}All albums{/if}</span
+    ></button
+  >
+  <button class={["field folder tags", { on: controls.tags.length }]} type="button" onclick={() => (choosing = 'tags')}
+    ><Icon name="tag" size={18} /><span>{controls.tags.length ? plural(controls.tags.length, 'tag') : 'Tags'}</span></button
   >
   <div class="days">
     {#each [['from', 'From'], ['to', 'To']] as const as [key, label] (key)}
@@ -110,6 +143,19 @@
       {#each SORTS as [value, label] (value)}<option {value}>{label}</option>{/each}
     </select>
   </label>
+{/snippet}
+
+{#snippet saveButton(label: string)}
+  <button
+    class={["button", { "quiet icon": !label }]}
+    type="button"
+    aria-label={label ? undefined : 'Save this view'}
+    title={label ? undefined : 'Save this view'}
+    onclick={() => {
+      name = problem = ''
+      choosing = 'save'
+    }}><Icon name="save" />{label}</button
+  >
 {/snippet}
 
 {#snippet slideshow()}
@@ -141,12 +187,13 @@
         <strong>{place}</strong>
         <span class="muted">{count === null ? '' : plural(count, 'item')}</span>
       </p>
+      {#if active}{@render saveButton('')}{/if}
       {@render slideshow()}
     </div>
   {/if}
-  {#if controls.labels.length || controls.missing}
+  {#if controls.tags.length || controls.missing}
     <ul class="labels" aria-label="More filters">
-      {#each controls.labels as { key, value } (key + value)}
+      {#each controls.tags as { key, value } (key + value)}
         <li>
           <button type="button" onclick={() => show(withoutPair(search, key, value))}>
             <span class="visually-hidden">Remove filter</span><span class="muted">{LABELS[key]}</span>
@@ -169,22 +216,57 @@
   <Modal title="Filters" onclose={() => (sheet = false)}>
     <div class="sheet">{@render fields()}</div>
     <div class="actions">
-      {#if active}<button class="button" type="button" onclick={() => show('')}>Clear all</button>{/if}
+      {#if active}
+        <button class="button" type="button" onclick={() => show('')}>Clear all</button>
+        {@render saveButton('Save view')}
+      {/if}
       <button class="button primary" type="button" onclick={() => (sheet = false)}>
-        {count === null ? 'Show items' : `Show ${count === 1 ? '1 item' : `${formatNumber(count)} items`}`}
+        {count === null ? 'Show items' : `Show ${plural(count, 'item')}`}
       </button>
     </div>
   </Modal>
 {/if}
 
-{#if choosing}
-  <Modal title="Show one folder" onclose={() => (choosing = false)}>
+{#if choosing === 'album'}
+  <Modal title="Show one album" onclose={() => (choosing = null)}>
+    <AlbumPicker onpick={(album) => choose({ album: String(album.id) })} />
+    <div class="actions">
+      <button class="button" type="button" onclick={() => choose({ album: null })}>All albums</button>
+    </div>
+  </Modal>
+{:else if choosing === 'tags'}
+  <Modal title="Filter by tags" onclose={() => (choosing = null)}>
+    <TagFilter {search} onchange={show} />
+    <div class="actions">
+      <button class="button primary" type="button" onclick={() => (choosing = null)}>
+        {count === null ? 'Show items' : `Show ${plural(count, 'item')}`}
+      </button>
+    </div>
+  </Modal>
+{:else if choosing === 'save'}
+  <Modal title="Save this view" onclose={() => (choosing = null)}>
+    <form onsubmit={save}>
+      <p class="muted">
+        A saved query keeps the filters, not the items. It is in the list of albums, and always shows what matches at that
+        moment.
+      </p>
+      <!-- svelte-ignore a11y_autofocus: the name is all that the dialog asks for -->
+      <label>Name<input class="field" bind:value={name} maxlength="100" autocomplete="off" autofocus /></label>
+      {#if problem}<p class="error name" role="alert">{problem}</p>{/if}
+      <div class="actions">
+        <button class="button" type="button" onclick={() => (choosing = null)}>Cancel</button>
+        <button class="button primary" type="submit" disabled={!name.trim() || saving}>Save</button>
+      </div>
+    </form>
+  </Modal>
+{:else if choosing === 'folder'}
+  <Modal title="Show one folder" onclose={() => (choosing = null)}>
     <FolderBrowser load={getFolderTree} bind:path={folder} top="All folders" />
     <div class="actions">
       {#if controls.folder}
-        <button class="button" type="button" onclick={() => chooseFolder(null)}>All folders</button>
+        <button class="button" type="button" onclick={() => choose({ folder: null })}>All folders</button>
       {/if}
-      <button class="button primary" type="button" onclick={() => chooseFolder(folder)}>
+      <button class="button primary" type="button" onclick={() => choose({ folder })}>
         {folder === null ? 'Show all folders' : 'Show this folder'}
       </button>
     </div>
@@ -245,14 +327,25 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    min-width: 0;
-    max-width: 220px;
+    min-width: 80px;
+    max-width: 180px;
     cursor: pointer;
   }
   .folder span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .tags {
+    flex: none;
+  }
+  form,
+  form label {
+    display: grid;
+    gap: 16px;
+  }
+  form label {
+    gap: 6px;
   }
   .days {
     display: flex;
@@ -288,6 +381,16 @@
     padding: 0 12px 8px;
     overflow-x: auto;
   }
+  .labels li {
+    flex: none;
+  }
+  .labels .name {
+    max-width: 240px;
+    overflow: hidden;
+    overflow-wrap: normal;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .labels button {
     display: flex;
     align-items: center;
@@ -302,6 +405,7 @@
   }
   .actions {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 8px;
   }
@@ -321,7 +425,7 @@
   .sheet select {
     width: 100%;
   }
-  @media (max-width: 899px) {
+  @media (max-width: 1279px) {
     .count {
       justify-content: flex-start;
       padding-left: 4px;

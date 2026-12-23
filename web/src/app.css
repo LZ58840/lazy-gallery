@@ -118,6 +118,7 @@ select {
   background: none;
 }
 .button.icon {
+  flex: none;
   width: 44px;
   padding: 0;
 }

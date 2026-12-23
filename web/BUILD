@@ -82,6 +82,8 @@ target(
 #   fixtures  the families of //fixtures that it needs
 #   media     True if it plays H.264 or AAC. It then runs only in browsers that can.
 SPECS = {
+    "albums": {},
+    "bulk": {},
     "codecs": {
         "fixtures": ["direct"],
         "media": True,
@@ -106,11 +108,15 @@ SPECS = {
         "fixtures": ["direct", "mpeg4"],
         "media": True,
     },
+    "tags": {},
     "url": {},
     "viewer": {
         "fixtures": ["photos"],
     },
 }
+
+# Timing gates. Their targets are in //bench.
+GATES = ["playback.timing", "scale"]
 
 # The browsers that passed gate G7, and if they play H.264 and AAC.
 BROWSERS = {
@@ -166,9 +172,9 @@ target(
 bad=0
 for f in $(find . -name '*.spec.ts'); do
   s=$(basename "$f" .spec.ts)
-  case " %s " in *" $s "*) ;; *) echo "$f has no row in SPECS in web/BUILD"; bad=1 ;; esac
+  case " %s " in *" $s "*) ;; *) echo "$f has no row in SPECS or GATES in web/BUILD"; bad=1 ;; esac
 done
 [ "$bad" = 0 ]
-""" % " ".join(SPECS.keys()),
+""" % " ".join(list(SPECS.keys()) + GATES),
     cache = SMALL,
 )

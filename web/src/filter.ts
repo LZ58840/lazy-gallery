@@ -7,14 +7,19 @@ export type Pair = [key: string, value: string]
 export interface Controls {
   type: MediaType | null
   folder: string | null
+  /** The number of an album. */
+  album: string | null
   from: string | null
   to: string | null
   sort: SortKey | null
   order: Order | null
   missing: boolean
-  /** Filters that have no control of their own. They are shown as labels that the user can remove. */
-  labels: { key: string; value: string }[]
+  tags: { key: TagRule; value: string }[]
 }
+
+/** How a tag filters: items have all of `tag`, at least one of `any`, and none of `not`. */
+export type TagRule = 'tag' | 'any' | 'not'
+const RULES: string[] = ['tag', 'any', 'not'] satisfies TagRule[]
 
 export const parsePairs = (search: string): Pair[] => [...new URLSearchParams(search)]
 
@@ -33,8 +38,6 @@ function isDay(text: string): boolean {
   return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(text)
 }
 
-const LABELS = ['album', 'tag', 'any', 'not']
-
 export function readControls(search: string): Controls {
   const pairs = parsePairs(search)
   // As on the server, the first valid value counts.
@@ -45,14 +48,15 @@ export function readControls(search: string): Controls {
   return {
     type: oneOf('type', 'photo', 'video'),
     folder: first('folder', (value) => value.split('/')[0]!.trim() !== ''),
+    album: first('album', (value) => /^\d{1,18}$/.test(value)),
     from: first('from', isDay),
     to: first('to', isDay),
     sort: oneOf('sort', 'date', 'name'),
     order: oneOf('order', 'asc', 'desc'),
     missing: oneOf('missing', '1') !== null,
-    labels: pairs
-      .filter(([key, value]) => LABELS.includes(key) && value.trim())
-      .map(([key, value]) => ({ key, value })),
+    tags: pairs
+      .filter(([key, value]) => RULES.includes(key) && value.trim())
+      .map(([key, value]) => ({ key: key as TagRule, value })),
   }
 }
 
@@ -66,6 +70,13 @@ export function withValues(search: string, values: Record<string, string | null>
 export const withoutPair = (search: string, key: string, value: string) =>
   toQuery(parsePairs(search).filter(([k, v]) => k !== key || v !== value))
 
+/** Gives a tag another rule, adds it (`from` is null) or removes it (`to` is null). */
+export function withTag(search: string, name: string, from: TagRule | null, to: TagRule | null): string {
+  const pairs = parsePairs(from ? withoutPair(search, from, name) : search)
+  if (to && !pairs.some(([key, value]) => key === to && value === name)) pairs.push([to, name])
+  return toQuery(pairs)
+}
+
 export function withSort(search: string, sort: SortKey, order: Order): string {
   // Without an album, the default needs no keys. An album can have its own order.
   const isDefault = sort === 'date' && order === 'desc' && !parsePairs(search).some(([key]) => key === 'album')
@@ -74,6 +85,6 @@ export function withSort(search: string, sort: SortKey, order: Order): string {
 
 /** How many filters are active. The sort order is not a filter. */
 export function countActive(controls: Controls): number {
-  const { type, folder, from, to, missing, labels } = controls
-  return [type, folder, from ?? to, missing].filter(Boolean).length + labels.length
+  const { type, folder, album, from, to, missing, tags } = controls
+  return [type, folder, album, from ?? to, missing].filter(Boolean).length + tags.length
 }

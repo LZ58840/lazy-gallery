@@ -7,6 +7,7 @@ test.each([
   ['/item/12/', 'viewer'],
   ['/item/x', 'unknown'],
   ['/item/12/x', 'unknown'],
+  ['/albums', 'albums'],
   ['/folders', 'folders'],
   ['/folders/', 'folders'],
   ['/status', 'status'],

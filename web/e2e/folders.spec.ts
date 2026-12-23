@@ -38,6 +38,33 @@ test('first run: add a folder, see its items, rename and remove it', async ({ pa
   await expect(page.getByRole('heading', { name: 'No source folders yet' })).toBeVisible()
 })
 
+test('tags, albums and a saved query stay after a rename', async ({ page, gallery }) => {
+  gallery.photos('one', 3)
+  gallery.photos('two', 2)
+  await gallery.add('one', 'Camera')
+  await gallery.add('two', 'Phone')
+  const id = await gallery.id('0000.jpg')
+  await gallery.api('POST', '/api/items/tags', { item_ids: [id], add: ['beach'] })
+  await gallery.api('POST', '/api/albums', { name: 'Best', kind: 'manual', item_ids: [id] })
+  await gallery.api('POST', '/api/albums', { name: 'From the camera', kind: 'query', query: 'folder=Camera' })
+  await page.goto(`${gallery.url}/folders`)
+  await page.getByRole('button', { name: 'Rename Camera' }).click()
+  await page.getByRole('textbox', { name: 'Name' }).fill('Old camera')
+  await page.getByRole('button', { name: 'Rename', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Old camera' })).toBeVisible()
+
+  await page.getByRole('link', { name: 'Albums' }).click()
+  await expect(page.getByRole('listitem').filter({ hasText: 'From the camera' })).toContainText('3 items')
+  await page.getByRole('link', { name: 'From the camera' }).click()
+  await expect(tiles(page)).toHaveCount(3)
+  await expect(page.getByText(/There is no folder/)).toHaveCount(0)
+  await page.goto(`${gallery.url}/?tag=beach`)
+  await expect(tiles(page)).toHaveCount(1)
+  await page.goto(`${gallery.url}/albums`)
+  await page.getByRole('link', { name: 'Best' }).click()
+  await expect(tiles(page)).toHaveCount(1)
+})
+
 test('change the path of a folder', async ({ page, gallery }) => {
   gallery.photos('old/sub', 2)
   gallery.photos('old', 1)

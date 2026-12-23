@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte'
+  import { onDestroy, tick, untrack } from 'svelte'
   import { get } from 'svelte/store'
   import { ApiError, errorText, getItem, getNeighbors, originalUrl, thumbUrl } from '../api'
   import type { ItemDetails, Neighbor, Neighbors } from '../api'
   import Icon from '../components/Icon.svelte'
   import MediaImage from '../components/MediaImage.svelte'
+  import TagEditor from '../components/TagEditor.svelte'
   import VideoPlayer from '../components/VideoPlayer.svelte'
   import { formatBytes, formatDuration, formatNumber, formatTime, plural } from '../lib/format'
   import { status } from '../lib/status'
@@ -108,12 +109,22 @@
     else navigate(`/${search}`, { around: item?.id ?? id, offset: 0 }, { replace: true })
   }
 
+  let viewer: HTMLElement
+  let editor = $state<TagEditor>()
+  async function editTags() {
+    details = true
+    await tick()
+    editor?.focus()
+  }
+
   function onkeydown(event: KeyboardEvent) {
+    if ((event.target as Element).closest?.('dialog')) return // a dialog over the viewer
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
     if (event.key === 'Escape' && !document.fullscreenElement) close()
     else if (event.key === 'ArrowLeft') go(around?.previous)
     else if (event.key === 'ArrowRight') go(around?.next)
     else if (event.key === 'i') details = !details
+    else if (event.key === 't') void editTags()
     else return
     event.preventDefault()
   }
@@ -162,7 +173,7 @@
 <svelte:window {onkeydown} />
 <svelte:head><title>{item ? `${item.name} – Lazy Gallery` : 'Lazy Gallery'}</title></svelte:head>
 
-<div class={["viewer", { details }]} role="dialog" aria-modal="true" aria-label={item?.name ?? 'Item'} tabindex="-1" {@attach takeFocus}>
+<div class={["viewer", { details }]} role="dialog" aria-modal="true" aria-label={item?.name ?? 'Item'} tabindex="-1" bind:this={viewer} {@attach takeFocus}>
   <header>
     <button class="button quiet icon" type="button" aria-label="Back to the grid" onclick={close}><Icon name="close" /></button>
     <p class="place" aria-live="polite">
@@ -173,6 +184,9 @@
       <a class="button quiet icon" href={originalUrl(item.id, primary?.id)} download={item.name} aria-label="Download original">
         <Icon name="download" />
       </a>
+      <button class="button quiet icon" type="button" aria-label="Tags" title="Tags (T)" aria-keyshortcuts="t" onclick={editTags}
+        ><Icon name="tag" /></button
+      >
       <button
         class="button quiet icon"
         type="button"
@@ -221,6 +235,7 @@
 
   {#if item && details}
     <aside aria-label="Details">
+      <TagEditor {id} {item} bind:this={editor} onleave={() => viewer.focus({ preventScroll: true })} />
       <h2 class="name">{item.name}</h2>
       <dl>
         <dt>Date</dt>
@@ -387,6 +402,12 @@
     overscroll-behavior: contain;
     border-top: 1px solid var(--line);
     background: var(--surface);
+  }
+  /* The keyboard of a phone covers the lower part, so the field needs the rest. */
+  @media (max-width: 899px) {
+    aside:has(:global(input:focus)) {
+      max-height: 75dvh;
+    }
   }
   dl {
     display: grid;

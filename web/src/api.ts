@@ -49,11 +49,30 @@ export interface ItemFile {
 
 export interface ItemDetails extends ItemCard {
   taken_from: string
+  tags: string[]
+  /** Manual albums only. */
+  albums: { id: number; name: string }[]
   files: ItemFile[]
   display_url: string
   /** MIME types with codecs, for the original file and for a repackaged one. Null: not read yet. */
   playback: null | { original_type: string | null; remux_type: string | null; duration_ms: number | null }
   has_audio: boolean
+}
+
+export interface Tag {
+  name: string
+  count: number
+}
+
+export interface Album {
+  id: number
+  name: string
+  kind: 'manual' | 'query'
+  /** The filter of a saved query, without "?". */
+  query: string | null
+  count: number
+  cover: { id: number; revision: number } | null
+  created_at: string
 }
 
 export interface PlaybackStatus {
@@ -199,6 +218,20 @@ export const thumbUrl = (item: { id: number; revision: number }) =>
 
 export const originalUrl = (id: number, file?: number) =>
   `/api/items/${id}/original${file === undefined ? '' : `?file=${file}`}`
+
+export const getTags = () => send<{ tags: Tag[] }>('GET', '/api/tags').then((a) => a.tags)
+export const changeTags = (item_ids: number[], change: { add?: string[]; remove?: string[] }) =>
+  send<{ updated: number }>('POST', '/api/items/tags', { item_ids, ...change })
+
+export const getAlbums = () => send<{ albums: Album[] }>('GET', '/api/albums').then((a) => a.albums)
+export const createAlbum = (name: string) => send<Album>('POST', '/api/albums', { name, kind: 'manual' })
+/** A saved query: the album always holds what matches the filter of this view. */
+export const saveView = (name: string, search: string) =>
+  send<Album>('POST', '/api/albums', { name, kind: 'query', query: itemsQuery(search).slice(1) })
+export const renameAlbum = (id: number, name: string) => send<Album>('PATCH', `/api/albums/${id}`, { name })
+export const deleteAlbum = (id: number) => send<void>('DELETE', `/api/albums/${id}`)
+export const changeAlbumItems = (id: number, change: { add?: number[]; remove?: number[] }) =>
+  send<{ count: number }>('POST', `/api/albums/${id}/items`, change)
 
 export const openPlayback = (id: number, mode: 'remux' | 'hls', start_seconds: number, prepare: boolean) =>
   send<{ token: string; url: string }>('POST', `/api/items/${id}/playback`, { mode, start_seconds, prepare })

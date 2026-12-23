@@ -23,6 +23,13 @@
     refresh: 'M20 11a8 8 0 1 0-2 6M20 4v7h-7',
     warning: 'M12 4l9 16H3zM12 10v4M12 17v.01',
     plus: 'M12 5v14M5 12h14',
+    check: 'M5 12.5l4.5 4.5L19 7.5',
+    tag: 'M4 4h8l8 8-8 8-8-8zM8 8v.01',
+    album: 'M4 9h16v11H4zM6 6h12M8 3h8',
+    query: 'M4 5h16M7 11h10M10 17h4',
+    save: 'M7 4h10v16l-5-4-5 4z',
+    edit: 'M4 20l1-5L16 4l4 4L9 19zM14 6l4 4',
+    trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13',
   }
   export type IconName = keyof typeof PATHS
 </script>
