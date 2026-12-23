@@ -1,11 +1,13 @@
 """Settings from config.toml in the app home. See config.example.toml for their meaning."""
 
 import ipaddress
+import os
 import tomllib
 from dataclasses import dataclass, fields
 from pathlib import Path
 
 MARKER = ".lazy-gallery"
+MARKER_TEXT = b"Lazy Gallery made this folder and deletes old files in it. The next line is its app home.\n"
 
 
 class ConfigError(Exception):
@@ -18,27 +20,39 @@ def own_folders(home: Path) -> tuple[Path, ...]:
 
 
 def claim_folder(folder: Path) -> None:
-    """Makes sure that a folder belongs to the app. Call it before a write or a delete in the folder.
+    """Makes sure that a folder belongs to this app home. Call it before a write or a delete in the folder.
 
-    The marker file shows it. Only a new or an empty folder gets the marker, because the folder can be a
-    link to a disk with the files of somebody else.
+    The marker file shows it, and its second line names the home. Only a new or an empty folder gets the
+    marker, because the folder can be a link to a disk with the files of somebody else, or of another home.
     """
+    home = folder.parent.resolve()
     marker = folder / MARKER
+    owner = ""
+    filled = False
     try:
         if marker.is_file():
-            return
-        folder.mkdir(exist_ok=True)
-        filled = any(folder.iterdir())
-        if not filled:
-            marker.write_text(
-                "Lazy Gallery made this folder and deletes old files in it.\n", encoding="utf-8"
-            )
+            owner = os.fsdecode(marker.read_bytes()).partition("\n")[2].strip("\r\n")
+        else:
+            folder.mkdir(exist_ok=True)
+            filled = any(folder.iterdir())
+        ours = bool(owner) and Path(owner).resolve() == home
+        # A folder inside the home moves with it, so an old path in its marker is not a mistake.
+        if not ours and not filled and (not owner or folder.resolve().is_relative_to(home)):
+            marker.write_bytes(MARKER_TEXT + os.fsencode(f"{home}\n"))
+            ours = True
     except OSError as error:
         raise ConfigError(f"The folder {folder} cannot be used: {error.strerror}.") from error
     if filled:
         raise ConfigError(
             f"The folder {folder} has files that Lazy Gallery did not make, so nothing was changed in it. "
             "Move the files away, or link to a new or empty folder."
+        )
+    if not ours:
+        raise ConfigError(
+            f"The folder {folder.resolve()} belongs to the app home {owner}, so nothing was changed in it. "
+            f"Two app homes cannot share a folder: make {folder} a link to a new or empty folder. "
+            f"If you moved the app home from {owner} to {home}, open the file {marker.resolve()} "
+            f"in a text editor, replace its second line with {home} and start the server again."
         )
 
 

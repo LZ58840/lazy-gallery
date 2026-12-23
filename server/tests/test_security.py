@@ -576,6 +576,53 @@ def test_own_folder_can_be_a_link_to_an_empty_folder(config, tmp_path):
     assert (tmp_path / "disk" / MARKER).is_file()
 
 
+@pytest.mark.parametrize("own", ["cache", "thumbs", "backups"])
+def test_two_homes_cannot_share_a_folder(tmp_path, own):
+    shared = tmp_path / "disk"
+    shared.mkdir()
+    homes = [tmp_path / name for name in ("one", "two")]
+    for home in homes:
+        home.mkdir()
+        (home / own).symlink_to(shared)
+    create_app(Config(home=homes[0])).state.db.close()
+    before = {file: file.read_bytes() for file in shared.rglob("*") if file.is_file()}
+    with pytest.raises(ConfigError, match=re.escape(f"belongs to the app home {homes[0]}")):
+        create_app(Config(home=homes[1]))
+    assert {file: file.read_bytes() for file in shared.rglob("*") if file.is_file()} == before
+
+
+def test_moved_home(tmp_path):
+    old, new, disk = tmp_path / "old", tmp_path / "new", tmp_path / "disk"
+    old.mkdir()
+    disk.mkdir()
+    create_app(Config(home=old)).state.db.close()
+    old.rename(new)
+    create_app(Config(home=new)).state.db.close()  # its folders are inside, so nothing is to do
+    assert (new / "cache" / MARKER).read_text().splitlines()[1] == str(new)
+
+    shutil.rmtree(new / "cache")
+    (new / "cache").symlink_to(disk)
+    create_app(Config(home=new)).state.db.close()
+    new.rename(old)
+    with pytest.raises(ConfigError, match="If you moved") as refused:
+        create_app(Config(home=old))
+    marker = disk / MARKER
+    for text in (str(new), str(marker), f"second line with {old}"):
+        assert text in str(refused.value)
+    marker.write_text(marker.read_text().replace(str(new), f"{old}/"))
+    create_app(Config(home=old)).state.db.close()
+
+
+@pytest.mark.parametrize("text", ["", "Lazy Gallery made this folder and deletes old files in it.\n"])
+def test_marker_without_a_home_gets_one(config, tmp_path, text):
+    (tmp_path / "disk").mkdir()
+    (tmp_path / "disk" / MARKER).write_text(text)
+    (tmp_path / "disk/entry-7").mkdir()
+    config.cache.symlink_to(tmp_path / "disk")
+    create_app(config).state.db.close()
+    assert (tmp_path / "disk" / MARKER).read_text().splitlines()[1] == str(config.home)
+
+
 def test_link_to_a_disk_that_is_not_connected(config, tmp_path):
     config.cache.symlink_to(tmp_path / "disk")
     with pytest.raises(ConfigError, match="cannot be used"):
