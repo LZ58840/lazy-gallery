@@ -75,7 +75,7 @@ def create(request: Request, new: NewAlbum) -> dict:
             raise ApiError(
                 400,
                 "invalid_album",
-                f"A saved query can use at most {query.MAX_TAGS} tags, together with the saved queries in it.",
+                f"A saved query can use at most {query.MAX_TAGS} tags, counting the saved queries in it.",
             )
         _change(connection, state.jobs, album_id, new.item_ids, [])
         state.db.content_changed()
