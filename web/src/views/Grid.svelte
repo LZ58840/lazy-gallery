@@ -1,13 +1,13 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
   import { get } from 'svelte/store'
-  import { ApiError, countItems, errorText, getFolders, getItems, getItemsAround } from '../api'
+  import { ApiError, countItems, errorText, getFolders, getItems, getItemsAround, getItemsAt } from '../api'
   import type { ItemPage, PageAround, SourceFolder } from '../api'
   import FilterBar from '../components/FilterBar.svelte'
   import Icon from '../components/Icon.svelte'
   import Notice from '../components/Notice.svelte'
   import Tile from '../components/Tile.svelte'
-  import { countActive, readControls, withSort } from '../filter'
+  import { countActive, readControls } from '../filter'
   import { formatLongMonth } from '../lib/format'
   import { status } from '../lib/status'
   import * as virtual from '../lib/virtual'
@@ -175,22 +175,16 @@
           if (settled) save()
           return
         }
-        const far = wanted.end < loaded.start || wanted.first > loaded.start + loaded.items.length
-        const limit = far ? LARGE_PAGE : PAGE
-        if (step === 'next' || step === 'previous') {
+        if (step === 'jump') {
+          // The wanted cells are near the middle, so that a small scroll needs no other page.
+          const first = Math.max(0, wanted.first - Math.floor((LARGE_PAGE - (wanted.end - wanted.first)) / 2))
+          const page = await getItemsAt(search, first, LARGE_PAGE, signal)
+          loaded = virtual.loadedFrom(page, page.first_position, total)
+        } else {
           const cursor = (step === 'next' ? loaded.next : loaded.prev)!
-          const page = await getItems(search, { cursor, limit }, signal)
+          const page = await getItems(search, { cursor, limit: PAGE }, signal)
           if (step === 'next') loaded = virtual.append(loaded, page)
           else await addBefore(page)
-        } else if (step === 'start') {
-          loaded = virtual.loadedFrom(await getItems(search, { limit }, signal), 0, total)
-        } else {
-          // The last item is the first one in the opposite order.
-          const turned = withSort(search, loaded.sort, loaded.order === 'asc' ? 'desc' : 'asc')
-          const last = (await getItems(turned, { limit: 1 }, signal)).items[0]
-          if (!last) return
-          const page = await getItemsAround(search, last.id, limit, signal)
-          loaded = virtual.loadedFrom(page, page.first_position, total)
         }
       }
     } catch (reason) {

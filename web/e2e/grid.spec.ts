@@ -65,6 +65,28 @@ test('the scroll bar shows the whole view, and a jump to the end loads few pages
   expect(pages.length).toBeLessThanOrEqual(3)
 })
 
+test('a far drag of the scroll bar loads one page, and it is at the right place', async ({ page, gallery }) => {
+  gallery.photos('many', 2500)
+  await gallery.add('many')
+  await page.goto(gallery.url)
+  await expect(page.getByText('2,500 items')).toBeVisible()
+  const pages: string[] = []
+  page.on('request', (request) => /\/api\/items\?/.test(request.url()) && pages.push(request.url()))
+  const columns = await page.locator('.cells').evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(' ').length)
+  for (const part of [0.5, 0.95, 0.4]) {
+    pages.length = 0
+    await scrollPage(page, { part })
+    const first = await page.evaluate(() => {
+      const { height, top } = document.querySelector('.grid')!.getBoundingClientRect()
+      return { rows: Math.round(height), above: 121 - top }
+    })
+    const row = first.rows / Math.ceil(2500 / columns)
+    // The files are numbered in the order of the view.
+    expect((await visibleNames(page))[0]).toBe(`${String(Math.floor(first.above / row) * columns).padStart(4, '0')}.jpg`)
+    expect(pages.length).toBe(1)
+  }
+})
+
 test('reload and Back return to the same place with at most 3 pages', async ({ page, gallery }) => {
   gallery.photos('many', 2500)
   await gallery.add('many')

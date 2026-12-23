@@ -92,10 +92,10 @@ export function prepend(loaded: Loaded, page: ItemPage): { loaded: Loaded; shift
   }
 }
 
-export type Step = 'previous' | 'next' | 'start' | 'end'
+export type Step = 'previous' | 'next' | 'jump'
 
-/** Farther than this from the loaded part, it can be shorter to begin again from an end of the view. */
-const JUMP = 1000
+/** Farther than this from the loaded part, the pages between are not loaded. */
+const JUMP = 500
 
 /** The page to load so that the wanted cells are there. Null: all of them are loaded. */
 export function nextStep(loaded: Loaded, wanted: Range): Step | null {
@@ -103,12 +103,6 @@ export function nextStep(loaded: Loaded, wanted: Range): Step | null {
   const before = loaded.prev !== null && wanted.first < loaded.start
   const after = loaded.next !== null && wanted.end > end
   if (!before && !after) return null
-  const distance = before ? loaded.start - wanted.end : wanted.first - end
-  // shortcut: the API finds a page only by an item, so a jump to the middle of a large view loads
-  // all pages from the nearest end. Add a position to GET /api/items if that is too slow.
-  if (distance > JUMP) {
-    if (before && wanted.first < distance) return 'start'
-    if (after && loaded.total - wanted.end < distance) return 'end'
-  }
+  if (Math.max(loaded.start - wanted.end, wanted.first - end) > JUMP) return 'jump'
   return before ? 'previous' : 'next'
 }

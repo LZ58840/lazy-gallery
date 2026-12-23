@@ -95,10 +95,12 @@ test('pages are chosen in both directions', () => {
   expect(nextStep(loaded, { first: 400, end: 520 })).toBe('next')
 })
 
-test('a far jump begins at the nearest end of the view', () => {
+test('a far jump does not load the pages between', () => {
   const start = withTotal(loadedFrom(page(0, 200, 100_000), 0), 100_000)
-  expect(nextStep(start, { first: 99_900, end: 100_000 })).toBe('end')
-  expect(nextStep(start, { first: 30_000, end: 30_100 })).toBe('next')
+  expect(nextStep(start, { first: 99_900, end: 100_000 })).toBe('jump')
+  expect(nextStep(start, { first: 30_000, end: 30_100 })).toBe('jump')
+  expect(nextStep(start, { first: 600, end: 700 })).toBe('next')
   const end = withTotal(loadedFrom(page(99_800, 100_000, 100_000), 99_800), 100_000)
-  expect(nextStep(end, { first: 0, end: 100 })).toBe('start')
+  expect(nextStep(end, { first: 0, end: 100 })).toBe('jump')
+  expect(nextStep(end, { first: 99_300, end: 99_400 })).toBe('previous')
 })

@@ -29,9 +29,12 @@ export interface ItemPage {
   order: Order
 }
 
-export interface PageAround extends ItemPage {
-  position: number | null
+export interface PageAt extends ItemPage {
   first_position: number
+}
+
+export interface PageAround extends PageAt {
+  position: number | null
   id: number
 }
 
@@ -177,6 +180,10 @@ export const getItems = (search: string, page: { cursor?: string; limit: number 
 
 export const getItemsAround = (search: string, around: number, limit: number, signal?: AbortSignal) =>
   send<PageAround>('GET', `/api/items${itemsQuery(search, { around, limit })}`, undefined, signal)
+
+/** The page that starts at a position of the view. After the end, it is the last page. */
+export const getItemsAt = (search: string, position: number, limit: number, signal?: AbortSignal) =>
+  send<PageAt>('GET', `/api/items${itemsQuery(search, { position, limit })}`, undefined, signal)
 
 export const countItems = (search: string, signal?: AbortSignal) =>
   send<{ count: number }>('GET', `/api/items/count${itemsQuery(search)}`, undefined, signal)
