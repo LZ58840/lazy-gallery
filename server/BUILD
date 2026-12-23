@@ -59,6 +59,13 @@ TESTS = {
         "deps": ["//third_party/py:site"],
         "tools": ["//tools:ffmpeg"],
     },
+    "test_identity": {
+        "srcs": [
+            "server/lazy_gallery/__init__.py",
+            "server/lazy_gallery/library/__init__.py",
+            "server/lazy_gallery/library/identity.py",
+        ],
+    },
 }
 
 [target(
