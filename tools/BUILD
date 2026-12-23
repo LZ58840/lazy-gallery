@@ -37,6 +37,33 @@ target(
     programs = ["chromium"],
 )
 
+# Playwright's own builds of these two. pw_run.sh needs uname, which a target does not have.
+target(
+    name = "firefox",
+    driver = "nix",
+    nixpkgs = NIXPKGS,
+    packages = [
+        """(pkgs.writeShellScriptBin "firefox" ''
+      LD_LIBRARY_PATH=${pkgs.ffmpeg.lib}/lib exec ${pkgs.playwright-driver.components.firefox}/firefox/firefox "$@"
+    '')""",
+    ],
+    programs = ["firefox"],
+)
+
+target(
+    name = "webkit",
+    driver = "nix",
+    nixpkgs = NIXPKGS,
+    packages = [
+        """(pkgs.writeShellScriptBin "webkit" ''
+      export PATH=${pkgs.coreutils}/bin:$PATH LIBGL_ALWAYS_SOFTWARE=1 LIBGL_DRIVERS_PATH=${pkgs.mesa}/lib/dri
+      export __EGL_VENDOR_LIBRARY_FILENAMES=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json
+      exec ${pkgs.playwright-driver.components.webkit}/pw_run.sh "$@"
+    '')""",
+    ],
+    programs = ["webkit"],
+)
+
 # Not the system Python: its SQLite has a corruption bug. Not Nix Python:
 # prebuilt wheels do not find the C++ library there.
 target(

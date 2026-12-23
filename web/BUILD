@@ -1,5 +1,5 @@
 load("//defs/cache.star", "BIG", "SMALL")
-load("//defs/recipe.star", "SETUP", "no_paths")
+load("//defs/recipe.star", "BROWSER", "SETUP", "no_paths")
 
 # Every target that runs Node depends on //:sandbox_parents. //:build_rules checks it.
 NODE_DEPS = [":node_modules", "//:sandbox_parents"]
@@ -77,18 +77,32 @@ target(
     run = 'exec node node_modules/vitest/vitest.mjs --config vite.config.ts "$@"',
 )
 
-# Browser specs: one row for each e2e/<name>.spec.ts, with the fixture families it needs,
-# such as "codecs": ["direct"]. A spec without a row fails :e2e_drift.
-SPECS = {}
+# Browser specs: one row for each e2e/<name>.spec.ts. A spec without a row fails :e2e_drift.
+#   fixtures  the families of //fixtures that it needs
+#   media     True if it plays H.264 or AAC. It then runs only in browsers that can.
+SPECS = {
+    "codecs": {
+        "fixtures": ["direct"],
+        "media": True,
+    },
+    "layout": {},
+}
 
+# The browsers that passed gate G7, and if they play H.264 and AAC.
+BROWSERS = {
+    "chromium": True,
+    "firefox": True,
+    "webkit": False,
+}
+
+# Makes :e2e_<spec> for Chromium, and :e2e_firefox_<spec> and :e2e_webkit_<spec>.
 # A spec finds its inputs in these variables:
 #   LG_PYTHON, PYTHONPATH  start the server with: $LG_PYTHON -m lazy_gallery --home <temporary folder> --port 0
 #   LG_DIST                the built page
 #   LG_FIXTURES            one folder for each family
-#   LG_CHROMIUM            read by playwright.config.ts
-# TMPDIR is short, because the path of a browser socket has a length limit.
+#   LG_BROWSER, LG_BROWSER_PATH  read by playwright.config.ts
 [target(
-    name = "e2e_" + spec,
+    name = "e2e_" + ("" if browser == "chromium" else browser + "_") + spec,
     labels = ["check", "e2e"],
     deps = [
         file("e2e/%s.spec.ts" % spec),
@@ -102,25 +116,23 @@ SPECS = {}
         "//:sandbox_parents",
         "//tools:python",
         "//third_party/py:site",
-    ] + ["//fixtures:" + family for family in families],
+    ] + ["//fixtures:" + family for family in row.get("fixtures", [])],
     tools = [
         "//tools:node",
         "//tools:ffmpeg",
-        "//tools:chromium",
         "//tools:fonts",
+        "//tools:" + browser,
     ],
-    run = SETUP + """
-TMPDIR=$(mktemp -d -p /tmp lg.XXXXXX); export TMPDIR
-trap 'rm -rf "$TMPDIR"' EXIT
+    run = BROWSER + """
 export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$ws/server:$ws/third_party/py/site" LG_PYTHON="$ws/tools/python/bin/python3"
-export LG_DIST="$ws/web/dist" LG_FIXTURES="$ws/fixtures" LG_CHROMIUM="$(command -v chromium)" FONTCONFIG_FILE="$(fonts-conf)"
-node node_modules/@playwright/test/cli.js test --config "$ws/web/playwright.config.ts" "e2e/%s.spec.ts"
-""" % spec,
+export LG_DIST="$ws/web/dist" LG_FIXTURES="$ws/fixtures" LG_BROWSER={browser} LG_BROWSER_PATH="$(command -v {browser})"
+node node_modules/@playwright/test/cli.js test --config "$ws/web/playwright.config.ts" "e2e/{spec}.spec.ts" & wait $!
+""".format(browser = browser, spec = spec),
     failure_out = {"results": "test-results/"},
     resources = {"cpu": 2},
     timeout = "5m",
     cache = SMALL,
-) for (spec, families) in SPECS.items()]
+) for (spec, row) in SPECS.items() for (browser, plays_media) in BROWSERS.items() if plays_media or not row.get("media")]
 
 target(
     name = "e2e_drift",
