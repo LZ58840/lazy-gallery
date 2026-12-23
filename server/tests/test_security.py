@@ -612,6 +612,16 @@ def test_two_homes_cannot_share_a_folder(tmp_path, own):
     assert {file: file.read_bytes() for file in shared.rglob("*") if file.is_file()} == before
 
 
+def test_home_does_not_take_the_folder_of_a_home_inside_it(tmp_path):
+    outer, inner = tmp_path / "outer", tmp_path / "outer/inner"
+    inner.mkdir(parents=True)
+    create_app(Config(home=inner)).state.db.close()
+    (outer / "cache").symlink_to(inner / "cache")
+    with pytest.raises(ConfigError, match=re.escape(f"belongs to the app home {inner}")):
+        create_app(Config(home=outer))
+    assert (inner / "cache" / MARKER).read_text().splitlines()[1] == str(inner)
+
+
 def test_moved_home(tmp_path):
     old, new, disk = tmp_path / "old", tmp_path / "new", tmp_path / "disk"
     old.mkdir()

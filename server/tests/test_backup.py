@@ -1,5 +1,6 @@
 import datetime
 import re
+import sqlite3
 import subprocess
 from pathlib import Path
 
@@ -116,6 +117,20 @@ def test_new_database_does_not_replace_the_copy_of_the_old_one(db, config):
         copy = Database(config.backups / f"gallery-{day}.db")
         assert names(copy) == [[expected], [expected]]
         copy.close()
+
+
+def test_copy_without_a_library_number_is_replaced(db, config):
+    """The copy was made before libraries had numbers."""
+    add(db, "old")
+    make_backup(db, config.backups, DAY)
+    copy = sqlite3.connect(config.backups / f"gallery-{DAY}.db")
+    copy.execute("PRAGMA application_id = 0")
+    copy.close()
+    add(db, "new")
+    make_backup(db, config.backups, DAY)
+    copy = Database(config.backups / f"gallery-{DAY}.db")
+    assert names(copy) == [["old", "new"], ["old", "new"]]
+    copy.close()
 
 
 def test_changes_are_saved_when_the_server_stops(config):

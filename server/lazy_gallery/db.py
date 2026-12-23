@@ -195,7 +195,8 @@ def make_backup(db: Database, folder: Path, day: datetime.date) -> None:
     finally:
         copy.close()
     target = backup_path(folder, day)
-    if target.exists() and _library_number(target) != _library_number(partial):
+    # A copy with the number 0 was made before libraries had numbers.
+    if target.exists() and _library_number(target) not in (bytes(4), _library_number(partial)):
         log.warning("%s is from another library, so it was kept. The next backup is tomorrow.", target)
         partial.unlink()
     else:

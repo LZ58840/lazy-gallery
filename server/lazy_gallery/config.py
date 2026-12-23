@@ -36,8 +36,9 @@ def claim_folder(folder: Path) -> None:
             folder.mkdir(exist_ok=True)
             filled = any(folder.iterdir())
         ours = bool(owner) and Path(owner).resolve() == home
-        # A folder inside the home moves with it, so an old path in its marker is not a mistake.
-        if not ours and not filled and (not owner or folder.resolve().is_relative_to(home)):
+        # A folder in the home moves with it, so an old path in its marker is not a mistake. A link can
+        # lead to the folder of another home, also of one inside this home.
+        if not ours and not filled and (not owner or not folder.is_symlink()):
             marker.write_bytes(MARKER_TEXT + os.fsencode(f"{home}\n"))
             ours = True
     except OSError as error:
