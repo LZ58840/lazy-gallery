@@ -71,5 +71,5 @@ CREATE INDEX item_tags_by_tag ON item_tags(tag_id, item_id);
 CREATE INDEX album_items_by_item ON album_items(item_id);
 -- At most one queued or running job for each key.
 CREATE UNIQUE INDEX jobs_active_key ON jobs(dedupe_key) WHERE state IN ('queued', 'running');
--- kind is in it so that the search for one lane can pass a large backlog of another lane.
-CREATE INDEX jobs_next ON jobs(state, priority, id, kind);
+-- kind comes first, so that the search for one lane can pass a large backlog of another lane.
+CREATE INDEX jobs_next ON jobs(state, kind, priority, id);

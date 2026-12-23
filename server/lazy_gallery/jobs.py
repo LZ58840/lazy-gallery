@@ -218,14 +218,17 @@ class Jobs:
 
     def _claim(self, kinds: list[str], max_priority: int) -> Job | None:
         while kinds:
-            # The search can pass many jobs of other lanes, so it does not hold the writer lock.
+            # One search for each kind, so that a backlog of another kind costs nothing.
             with self._db.read() as connection:
-                found = connection.execute(
-                    f"""SELECT id FROM jobs
-                        WHERE state = 'queued' AND priority <= ? AND kind IN ({_marks(kinds)})
-                        ORDER BY priority, id LIMIT 1""",
-                    (max_priority, *kinds),
-                ).fetchone()
+                first = [
+                    connection.execute(
+                        """SELECT priority, id FROM jobs WHERE state = 'queued' AND kind = ? AND priority <= ?
+                           ORDER BY priority, id LIMIT 1""",
+                        (kind, max_priority),
+                    ).fetchone()
+                    for kind in kinds
+                ]
+            found = min((tuple(row) for row in first if row), default=None)
             if found is None:
                 return None
             with self._db.write() as connection:
@@ -234,11 +237,11 @@ class Jobs:
                 row = connection.execute(
                     """UPDATE jobs SET state = 'running', started_at = ? WHERE id = ? AND state = 'queued'
                        RETURNING kind, dedupe_key, payload""",
-                    (utc_now(), found["id"]),
+                    (utc_now(), found[1]),
                 ).fetchone()
                 if row:  # otherwise another worker was faster
                     job = Job(
-                        found["id"], row["kind"], row["dedupe_key"], json.loads(row["payload"]), self._db
+                        found[1], row["kind"], row["dedupe_key"], json.loads(row["payload"]), self._db
                     )
                     self._running[job.id] = job
                     return job
