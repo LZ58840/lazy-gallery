@@ -1,6 +1,6 @@
 """Builds the app. The state that routes use, through request.app.state:
 
-    config: Config    db: Database    jobs: Jobs
+    config: Config    db: Database    jobs: Jobs    playback: Playback
 
 Each module in routes/ has a "router" and is included without a change here. Routes that use the
 database are ordinary functions, not async, so they run in the thread pool.
@@ -27,6 +27,8 @@ from .errors import add_error_handlers
 from .jobs import Jobs
 from .library.metadata import probe_item
 from .library.scan import Scanner
+from .media.cache import Cache
+from .media.playback import Playback
 from .media.thumbs import make_display, make_thumb
 from .schedule import Schedule
 from .security import Security
@@ -55,10 +57,14 @@ def create_app(config: Config, dist: Path | None = None) -> FastAPI:
     """dist is the folder of the built page. Without it, the app has only the API."""
     db = Database(config.database)
     jobs = Jobs(db)
+    cache = Cache(db, config)
     jobs.register("backup", lambda job: make_backup(db, config.backups, datetime.date.today()))
     jobs.register("probe", lambda job: probe_item(db, job))
     jobs.register("thumb", lambda job: make_thumb(db, config, job))
-    jobs.register("display", lambda job: make_display(db, config, job))
+    jobs.register("display", lambda job: make_display(db, config, cache, job))
+    playback = Playback(db, jobs, cache, config)
+    jobs.register("remux", playback.remux)
+    jobs.register("hls", playback.hls)
     schedule = Schedule(db, jobs, config)
     scanner = Scanner(db, jobs, config, schedule.scan_soon)
     jobs.register("scan", scanner.scan)
@@ -66,10 +72,13 @@ def create_app(config: Config, dist: Path | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        cache.clean()
         jobs.start()
+        playback.start()
         schedule.start()
         yield
         schedule.stop()
+        playback.stop()
         jobs.stop()
         db.close()
 
@@ -79,6 +88,7 @@ def create_app(config: Config, dist: Path | None = None) -> FastAPI:
     app.state.config = config
     app.state.db = db
     app.state.jobs = jobs
+    app.state.playback = playback
     for module in pkgutil.iter_modules(routes.__path__, f"{routes.__name__}."):
         app.include_router(importlib.import_module(module.name).router)
     if dist:

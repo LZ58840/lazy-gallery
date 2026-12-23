@@ -27,3 +27,6 @@ slideshow_seconds = 5
 
 # The ffmpeg video encoder.
 encoder = "libx264"
+
+# A conversion fails when it makes no progress for this many seconds.
+stall_seconds = 60

@@ -56,7 +56,7 @@ log = logging.getLogger(__name__)
 
 HASH_BLOCK = 1024 * 1024
 MAX_PLANS = 3
-ITEM_JOBS = ("hash", "probe", "thumb", "display", "remux")  # their keys are <kind>:<item id>:<revision>
+ITEM_JOBS = ("hash", "probe", "thumb", "display")  # their keys are <kind>:<item id>:<revision>
 LOOKS_EMPTY = "This folder is empty. Its disk is probably not connected."
 BAD_NAME = "bad_name"
 

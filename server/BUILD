@@ -70,6 +70,10 @@ MEDIA = JOBS + [
     "server/lazy_gallery/media/__init__.py",
     "server/lazy_gallery/media/ffmpeg.py",
 ]
+CACHE = [
+    "server/lazy_gallery/errors.py",
+    "server/lazy_gallery/media/cache.py",
+]
 
 # One row for each tests/test_*.py. A test sees only the files in its row, so a missing
 # entry fails with ModuleNotFoundError. A test file without a row fails :drift.
@@ -81,6 +85,9 @@ TESTS = {
     "test_albums": {"srcs": SERVER},
     "test_backup": {"srcs": DB + ["README.md"]},
     "test_build_rules": {"srcs": ["scripts/check_build_rules.py"]},
+    "test_cache": {
+        "srcs": DB + CACHE + ["server/lazy_gallery/media/__init__.py"],
+    },
     "test_db": {"srcs": DB + ["config.example.toml"]},
     "test_dev_home": {"srcs": ["scripts/check_dev_home.py"]},
     "test_environment": {
@@ -117,6 +124,19 @@ TESTS = {
         "labels": ["media"],
         "tools": ["//tools:ffmpeg"],
     },
+    "test_playback": {
+        "srcs": SERVER,
+        "fixtures": [
+            "edge_frame",
+            "edge_timing",
+            "hevc_4k",
+            "hostile",
+            "mpeg4",
+            "remux",
+        ],
+        "labels": ["media"],
+        "tools": ["//tools:ffmpeg"],
+    },
     "test_query": {
         "srcs": [
             "server/lazy_gallery/__init__.py",
@@ -136,13 +156,13 @@ TESTS = {
     "test_security": {"srcs": SERVER},
     "test_source_readonly": {
         "srcs": SERVER,
-        "fixtures": ["copies", "direct", "hostile", "photos"],
+        "fixtures": ["copies", "direct", "hostile", "mpeg4", "photos", "remux"],
         "labels": ["media"],
         "tools": ["//tools:ffmpeg"],
     },
     "test_tags": {"srcs": SERVER},
     "test_thumbs": {
-        "srcs": MEDIA + ["server/lazy_gallery/media/thumbs.py"],
+        "srcs": MEDIA + CACHE + ["server/lazy_gallery/media/thumbs.py"],
         "fixtures": [
             "direct",
             "edge_frame",

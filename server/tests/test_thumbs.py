@@ -1,3 +1,4 @@
+import dataclasses
 import io
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ from PIL import Image
 from lazy_gallery.jobs import Jobs
 from lazy_gallery.library import metadata
 from lazy_gallery.media import thumbs
+from lazy_gallery.media.cache import Cache
 from lazy_gallery.media.thumbs import delete_thumbs, display_copy, make_display, make_thumb, thumb_path
 
 FIXTURES = Path(os.environ["LG_FIXTURES"])
@@ -16,8 +18,9 @@ FIXTURES = Path(os.environ["LG_FIXTURES"])
 @pytest.fixture
 def run_kind(db, config, run_jobs):
     jobs = Jobs(db)
+    cache = Cache(db, config)
     jobs.register("thumb", lambda job: make_thumb(db, config, job))
-    jobs.register("display", lambda job: make_display(db, config, job))
+    jobs.register("display", lambda job: make_display(db, config, cache, job))
 
     def run(kind, item_id, revision=1):
         with db.write() as connection:
@@ -224,3 +227,21 @@ def test_probe_and_thumb_use_the_same_unchanged_file(run_kind, add_item, config,
     monkeypatch.setattr(thumbs, "_video_frame", replaced_meanwhile)
     run_kind("thumb", item)
     assert not thumb_path(config, item, 1).exists()
+
+
+def test_display_copy_obeys_the_cache_limit(run_kind, add_item, config, db):
+    first, second = (add_item(FIXTURES / "photos/photo.tiff", name) for name in ("1.tiff", "2.tiff"))
+    run_kind("display", first)
+    with db.read() as connection:
+        size = connection.execute("SELECT bytes FROM cache_entries").fetchone()["bytes"]
+    small = dataclasses.replace(config, cache_limit_gb=1.5 * size / 10**9)
+    jobs = Jobs(db)
+    cache = Cache(db, small)
+    jobs.register("display", lambda job: make_display(db, small, cache, job))
+    with db.write() as connection:
+        jobs.enqueue(connection, "display", "display", {"item_id": second, "revision": 1})
+    assert jobs.run_next("media")
+    with db.read() as connection:
+        assert display_copy(connection, config, first) is None
+        assert display_copy(connection, config, second)[1].exists()
+    assert len(list(config.cache.iterdir())) == 1

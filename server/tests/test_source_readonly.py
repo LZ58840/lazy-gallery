@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-FAMILIES = ("photos", "copies", "direct", "hostile")
+FAMILIES = ("photos", "copies", "direct", "hostile", "remux", "mpeg4")
 
 
 @pytest.fixture
@@ -33,7 +33,7 @@ def record(root):
 
 
 def use_every_feature(app, client, run_jobs, sources):
-    """Scan, probe, thumbnails, merges, a split, tags, albums, and changes of the source folders."""
+    """Scan, probe, thumbnails, merges, a split, tags, albums, conversions, and changes of the folders."""
 
     def add(name):
         answer = client.post("/api/folders", json={"path": str(sources / name)})
@@ -43,9 +43,17 @@ def use_every_feature(app, client, run_jobs, sources):
 
     one, two = add("one"), add("two")
     db = app.state.db
+    with db.read() as connection:
+        ids = {row["name"]: row["id"] for row in connection.execute("SELECT id, name FROM items")}
+    tagging = {"item_ids": list(ids.values()), "add": ["tag"], "remove": []}
+    assert client.post("/api/items/tags", json=tagging).status_code == 200
+    for name, mode in (("h264_aac.flv", "remux"), ("mpeg4_mp3.avi", "hls")):
+        opened = client.post(f"/api/items/{ids[name]}/playback", json={"mode": mode})
+        assert opened.status_code == 201
+        run_jobs(app.state.jobs)
+        status = client.get(f"/api/playback/{opened.json()['token']}").json()
+        assert status == {"state": "ready", "progress": None, "error": None}
     with db.write() as connection:
-        connection.execute("INSERT INTO tags VALUES (1, 'tag', 'tag')")
-        connection.execute("INSERT INTO item_tags SELECT id, 1, 'manual', '' FROM items")
         connection.execute("INSERT INTO albums VALUES (1, 'album', 'manual', NULL, '')")
         connection.execute("INSERT INTO album_items SELECT 1, id, '' FROM items")
     with db.read() as connection:

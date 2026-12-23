@@ -240,9 +240,7 @@ class Jobs:
                     (utc_now(), found[1]),
                 ).fetchone()
                 if row:  # otherwise another worker was faster
-                    job = Job(
-                        found[1], row["kind"], row["dedupe_key"], json.loads(row["payload"]), self._db
-                    )
+                    job = Job(found[1], row["kind"], row["dedupe_key"], json.loads(row["payload"]), self._db)
                     self._running[job.id] = job
                     return job
         return None

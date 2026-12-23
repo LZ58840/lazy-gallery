@@ -5,8 +5,8 @@ When a new revision gets its thumbnail, the job deletes the old ones. A merge de
 code that applies the merge must call delete_thumbs() for the old id after its commit.
 
 A display copy counts in the cache limit, so it has a row in cache_entries. Every cache entry owns the
-folder cache/<entry id>/, see entry_folder(). The name does not contain the item id, because a merge
-can give an entry to another item.
+folder cache/<entry id>/, see entry_folder() in cache.py. The name does not contain the item id, because
+a merge can give an entry to another item.
 """
 
 import io
@@ -24,6 +24,7 @@ from ..jobs import Job
 from ..library.item_files import ItemFile, run_item_job
 from ..library.metadata import main_streams, open_photo, probe_item
 from ..library.source import content_type, ffmpeg_input
+from .cache import Cache, entry_folder
 from .ffmpeg import QUIET, MediaError, run, safe_input
 
 THUMB_SIZE = 400
@@ -41,10 +42,6 @@ def delete_thumbs(config: Config, item_id: int, *, keep: Path | None = None) -> 
     for path in thumb_path(config, item_id, 0).parent.glob(f"{item_id}-*.webp"):
         if path != keep:
             path.unlink(missing_ok=True)
-
-
-def entry_folder(config: Config, entry_id: int) -> Path:
-    return config.cache / str(entry_id)
 
 
 def needs_display_copy(name: str) -> bool:
@@ -79,11 +76,13 @@ def make_thumb(db: Database, config: Config, job: Job) -> None:
         run_item_job(db, job, make, save)
 
 
-def make_display(db: Database, config: Config, job: Job) -> None:
+def make_display(db: Database, config: Config, cache: Cache, job: Job) -> None:
     """The handler for "display"."""
 
     def make(file: ItemFile, handle: BinaryIO) -> bytes:
-        return _shrink(handle, DISPLAY_SIZE, "JPEG", quality=88)
+        data = _shrink(handle, DISPLAY_SIZE, "JPEG", quality=88)
+        cache.make_room(len(data))
+        return data
 
     def save(connection: sqlite3.Connection, file: ItemFile, data: bytes) -> None:
         entry = add_display_entry(connection, file.item_id, file.revision, len(data))

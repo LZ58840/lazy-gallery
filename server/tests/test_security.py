@@ -125,6 +125,10 @@ WRITES = [
     ("DELETE", "/api/folders/{folder_id}"),
     ("POST", "/api/folders/{folder_id}/confirm-empty"),
     ("POST", "/api/items/tags"),
+    ("POST", "/api/items/{item}/playback"),
+    ("DELETE", "/api/playback/{token}"),
+    ("POST", "/api/playback/{token}/activate"),
+    ("POST", "/api/playback/{token}/heartbeat"),
     ("POST", "/api/albums"),
     ("PATCH", "/api/albums/{album_id}"),
     ("DELETE", "/api/albums/{album_id}"),
@@ -195,6 +199,26 @@ def test_cross_site_write_refused(app, method, path):
 )
 def test_same_origin(origin, host, same):
     assert same_origin(origin, host) is same
+
+
+def test_get_without_session_starts_nothing(app, client, add_item, tmp_path):
+    """Another website can make a browser send a GET, for example with an image tag."""
+    source = tmp_path / "video.avi"
+    source.write_bytes(b"not probed yet")
+    item = add_item(source)
+    unknown = "0" * 32
+    for path in ("", "/index.m3u8", "/0.ts", "/video.mp4", "/activate", "/heartbeat"):
+        assert client.get(f"/api/playback/{unknown}{path}").status_code in (404, 405), path
+    for number in ("-1", "+1", "01", "1.0", "%201", "٣", "..%2F1", "9" * 30):
+        assert client.get(f"/api/playback/{unknown}/{number}.ts").status_code == 404, number
+    assert client.get(f"/api/items/{item}/playback").status_code == 405
+    for path in ("", "/activate", "/heartbeat"):
+        method = "POST" if path else "DELETE"
+        assert client.request(method, f"/api/playback/{unknown}{path}").status_code == 404
+    with app.state.db.read() as connection:
+        assert connection.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
+        assert connection.execute("SELECT count(*) FROM cache_entries").fetchone()[0] == 0
+    assert not list(app.state.config.cache.iterdir())
 
 
 def test_no_cross_origin_permission(client):

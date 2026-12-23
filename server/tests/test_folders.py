@@ -63,7 +63,6 @@ def test_invalid_folder_is_refused(api, library, config):
     (library.root / "into_home").symlink_to(config.home)
     (library.root / "into_photos").symlink_to(library.root / "Photos/sub")
     assert add(api, library.root / "Photos").status_code == 201
-    config.home.joinpath("cache").mkdir()
     before = library.rows("SELECT * FROM folders"), library.rows("SELECT * FROM jobs")
     for path, status, word in (
         ("", 400, "absolute"),

@@ -22,6 +22,7 @@ class Config:
     cache_grace_gb: int = 20
     slideshow_seconds: int = 5
     encoder: str = "libx264"
+    stall_seconds: int = 60
 
     @property
     def database(self) -> Path:
@@ -46,6 +47,7 @@ MINIMUM = {
     "cache_limit_gb": 1,
     "cache_grace_gb": 0,
     "slideshow_seconds": 1,
+    "stall_seconds": 1,
 }
 
 
