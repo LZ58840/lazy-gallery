@@ -98,6 +98,14 @@ SPECS = {
         "media": True,
     },
     "scan": {},
+    "slideshow": {
+        "fixtures": ["direct", "remux", "mpeg4", "edge_frame"],
+        "media": True,
+    },
+    "stack": {
+        "fixtures": ["direct", "mpeg4"],
+        "media": True,
+    },
     "url": {},
     "viewer": {
         "fixtures": ["photos"],

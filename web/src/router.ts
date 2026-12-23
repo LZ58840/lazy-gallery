@@ -1,16 +1,18 @@
 // The address of the page is the only place that holds the view and its filters.
+import { flushSync } from 'svelte'
 import { writable } from 'svelte/store'
+import { withValues } from './filter'
 
-export type View = 'grid' | 'viewer' | 'folders' | 'status' | 'unknown'
+export type View = 'grid' | 'viewer' | 'play' | 'folders' | 'status' | 'unknown'
 
 /** What a history entry remembers besides its address. */
 export interface EntryState {
   /** Grid: the first visible item, and how many pixels of its row are above the top edge. */
   around?: number
   offset?: number
-  /** Viewer: the page before this one is the grid. */
+  /** Viewer and slideshow: the page before this one is the grid. */
   fromGrid?: boolean
-  /** Viewer: the place of the item in the view, also after the item has left the view. */
+  /** Viewer and slideshow: the place of the item in the view, also after the item has left the view. */
   position?: string
   /** Folders: open the dialog to add a folder. */
   add?: boolean
@@ -25,7 +27,7 @@ export interface Route {
 
 export function parseRoute(path: string, search: string, state: unknown = null): Route {
   const item = /^\/item\/(\d{1,15})\/?$/.exec(path)
-  const names: Record<string, View> = { '/': 'grid', '/folders': 'folders', '/status': 'status' }
+  const names: Record<string, View> = { '/': 'grid', '/play': 'play', '/folders': 'folders', '/status': 'status' }
   return {
     view: item ? 'viewer' : (names[path.replace(/(.)\/$/, '$1')] ?? 'unknown'),
     id: Number(item?.[1] ?? 0),
@@ -47,6 +49,13 @@ export function navigate(href: string, state: EntryState = {}, options: { replac
   for (const save of leaving) save()
   history[options.replace ? 'replaceState' : 'pushState'](state, '', href)
   route.set(current())
+}
+
+/** Opens the slideshow. Call it in the handler of a click, because the page is then on the screen before the
+ *  click ends. WebKit lets the video element of the page play with sound only after that. */
+export function startShow(search: string, options: { at?: number; state?: EntryState; replace?: boolean } = {}): void {
+  const { at, state = {}, replace } = options
+  flushSync(() => navigate(`/play${at === undefined ? search : withValues(search, { at: String(at) })}`, state, { replace }))
 }
 
 /** Changes what the entry remembers. It does not count as a change of the page. */

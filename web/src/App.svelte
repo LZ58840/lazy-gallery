@@ -1,9 +1,11 @@
 <script lang="ts">
   import Icon, { type IconName } from './components/Icon.svelte'
   import { offline, status } from './lib/status'
+  import { withValues } from './filter'
   import { navigate, route, type View } from './router'
   import Folders from './views/Folders.svelte'
   import Grid from './views/Grid.svelte'
+  import Play from './views/Play.svelte'
   import Status from './views/Status.svelte'
   import Viewer from './views/Viewer.svelte'
 
@@ -15,14 +17,16 @@
 
   // Every navigation sets a new route object. These change only with their value, and the views load again only then.
   const id = $derived($route.id)
-  const search = $derived($route.search)
+  // The slideshow has two keys of its own, which are not a part of the view.
+  const search = $derived($route.view === 'play' ? withValues($route.search, { at: null, seconds: null }) : $route.search)
+  const covered = $derived($route.view === 'viewer' || $route.view === 'play')
 
-  // The grid stays below the viewer, so that Back shows it at the same place at once.
+  // The grid stays below the viewer and the slideshow, so that Back shows it at the same place at once.
   let hasGrid = false
-  const grid = $derived((hasGrid = $route.view === 'grid' || ($route.view === 'viewer' && hasGrid)))
+  const grid = $derived((hasGrid = $route.view === 'grid' || (covered && hasGrid)))
 </script>
 
-<div class="app" inert={$route.view === 'viewer'}>
+<div class="app" inert={covered}>
   <nav aria-label="Main">
     {#each LINKS as { href, view, icon, label } (href)}
       <a {href} aria-current={$route.view === view ? 'page' : undefined}>
@@ -38,7 +42,7 @@
         <button class="button primary" type="button" onclick={() => navigate('/folders', { add: true })}><Icon name="plus" />Add a folder</button>
       </div>
     {:else if grid}
-      <Grid {search} covered={$route.view === 'viewer'} />
+      <Grid {search} {covered} />
     {:else if $route.view === 'folders'}
       <Folders />
     {:else if $route.view === 'status'}
@@ -53,6 +57,8 @@
 </div>
 {#if $route.view === 'viewer'}
   <Viewer {id} {search} />
+{:else if $route.view === 'play'}
+  {#key search}<Play {search} />{/key}
 {/if}
 
 <style>

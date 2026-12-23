@@ -3,7 +3,7 @@
   import { getFolderTree, type Order, type SortKey } from '../api'
   import { countActive, readControls, withoutPair, withSort, withValues } from '../filter'
   import { formatNumber, plural } from '../lib/format'
-  import { navigate } from '../router'
+  import { navigate, startShow } from '../router'
   import FolderBrowser from './FolderBrowser.svelte'
   import Icon from './Icon.svelte'
   import Modal from './Modal.svelte'
@@ -112,6 +112,16 @@
   </label>
 {/snippet}
 
+{#snippet slideshow()}
+  <button
+    class="button quiet icon"
+    type="button"
+    aria-label="Start slideshow"
+    disabled={count === 0}
+    onclick={() => startShow(search, { state: { fromGrid: true } })}><Icon name="slideshow" /></button
+  >
+{/snippet}
+
 <section class="bar" aria-label="Filters">
   {#if small.current}
     <div class="row">
@@ -119,6 +129,7 @@
         <strong>{place}</strong>
         <span class="muted">{count === null ? '' : plural(count, 'item')}</span>
       </p>
+      {@render slideshow()}
       <button class="button quiet" type="button" onclick={() => (sheet = true)}>
         <Icon name="filter" />Filters{#if active}<span class="badge">{active}</span>{/if}
       </button>
@@ -130,6 +141,7 @@
         <strong>{place}</strong>
         <span class="muted">{count === null ? '' : plural(count, 'item')}</span>
       </p>
+      {@render slideshow()}
     </div>
   {/if}
   {#if controls.labels.length || controls.missing}

@@ -247,3 +247,15 @@ export async function scrollPage(page: Page, to: { top: number } | { part: numbe
     )
     .toBe(true)
 }
+
+export const video = (page: Page) => page.locator('video')
+export const timeOf = (page: Page) => video(page).evaluate((node: HTMLVideoElement) => node.currentTime)
+export const isPaused = (page: Page) => video(page).evaluate((node: HTMLVideoElement) => node.paused)
+
+/** Waits until the picture moves at or after a time. */
+export async function expectMoving(page: Page, from = 0) {
+  await expect.poll(() => timeOf(page), { timeout: 30_000, intervals: [100] }).toBeGreaterThan(from + 0.2)
+  const before = await timeOf(page)
+  await expect.poll(() => timeOf(page), { timeout: 30_000, intervals: [100] }).toBeGreaterThan(before)
+  expect(await video(page).evaluate((node: HTMLVideoElement) => node.videoWidth)).toBeGreaterThan(0)
+}

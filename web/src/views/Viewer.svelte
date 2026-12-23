@@ -8,7 +8,7 @@
   import VideoPlayer from '../components/VideoPlayer.svelte'
   import { formatBytes, formatDuration, formatNumber, formatTime, plural } from '../lib/format'
   import { status } from '../lib/status'
-  import { itemHref, navigate, remember, route } from '../router'
+  import { itemHref, navigate, remember, route, startShow } from '../router'
 
   let { id, search }: { id: number; search: string } = $props()
 
@@ -98,6 +98,11 @@
     navigate(itemHref(target.id, search), { fromGrid, position: target.position }, { replace: true })
   }
 
+  /** The slideshow starts at this item, and takes its place in the history. */
+  function play() {
+    startShow(search, { at: item!.id, state: get(route).state, replace: true })
+  }
+
   function close() {
     if (get(route).state.fromGrid) history.back()
     else navigate(`/${search}`, { around: item?.id ?? id, offset: 0 }, { replace: true })
@@ -164,6 +169,7 @@
       {#if around && around.index !== null}{formatNumber(around.index + 1)} of {formatNumber(around.count)}{/if}
     </p>
     {#if item}
+      <button class="button quiet icon" type="button" aria-label="Start slideshow" onclick={play}><Icon name="slideshow" /></button>
       <a class="button quiet icon" href={originalUrl(item.id, primary?.id)} download={item.name} aria-label="Download original">
         <Icon name="download" />
       </a>

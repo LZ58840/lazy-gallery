@@ -12,6 +12,7 @@
     info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7v.01',
     download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
     play: 'M8 5l11 7-11 7z',
+    slideshow: 'M3 4h18v12H3zM8 20h8M10.5 7.5l4 2.5-4 2.5z',
     pause: 'M8 5v14M16 5v14',
     sound: 'M4 10h3l5-4v12l-5-4H4zM15 9a4 4 0 0 1 0 6M17.5 6.5a8 8 0 0 1 0 11',
     muted: 'M4 10h3l5-4v12l-5-4H4zM16 10l5 5M21 10l-5 5',

@@ -308,8 +308,10 @@
     padding: 24px;
     text-align: center;
   }
+  /* The buttons of the viewer are at both sides. */
   .panel {
-    background: rgb(0 0 0 / 0.6);
+    padding: 24px 60px;
+    background: rgb(0 0 0 / 0.7);
   }
   .actions {
     display: flex;

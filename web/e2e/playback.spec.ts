@@ -1,17 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, test, type Gallery } from './gallery'
-
-const video = (page: Page) => page.locator('video')
-const timeOf = (page: Page) => video(page).evaluate((node: HTMLVideoElement) => node.currentTime)
-const isPaused = (page: Page) => video(page).evaluate((node: HTMLVideoElement) => node.paused)
-
-/** Waits until the picture moves at or after a time. */
-async function expectMoving(page: Page, from = 0) {
-  await expect.poll(() => timeOf(page), { timeout: 30_000, intervals: [100] }).toBeGreaterThan(from + 0.2)
-  const before = await timeOf(page)
-  await expect.poll(() => timeOf(page), { timeout: 30_000, intervals: [100] }).toBeGreaterThan(before)
-  expect(await video(page).evaluate((node: HTMLVideoElement) => node.videoWidth)).toBeGreaterThan(0)
-}
+import { expect, expectMoving, isPaused, test, timeOf, video, type Gallery } from './gallery'
 
 async function open(page: Page, gallery: Gallery, fixture: string, query = '') {
   const name = fixture.split('/')[1]!

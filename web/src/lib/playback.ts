@@ -153,7 +153,14 @@ export class Playback {
       if (video.currentTime !== this.#at && !video.seeking) this.#listener.moved?.()
       this.#at = video.currentTime
     })
-    on('playing', () => (this.#reopened = false))
+    on('playing', () => {
+      this.#reopened = false
+      if (this.#state.converting && !this.#hls) this.#set({ converting: false })
+    })
+    // The browser's own HLS player does not tell which segment it waits for.
+    on('waiting', () => {
+      if (this.#state.phase === 'ready' && this.#state.mode === 'hls' && !this.#hls) this.#set({ converting: true })
+    })
     // The keys of a headset, the lock screen and the system also start and pause it.
     on('play pause', () => {
       if (this.#state.phase === 'ready' && !video.error && !video.ended) this.#set({ playing: !video.paused })
@@ -215,7 +222,8 @@ export class Playback {
     this.#video.play().catch((error: unknown) => {
       // The other errors come from a new source, or arrive as an error event too.
       if (!(error instanceof DOMException && error.name === 'NotAllowedError')) return
-      if (this.#events.signal.aborted || !this.#state.playing) return
+      // Without a source it says nothing about the video, which can be silent.
+      if (this.#events.signal.aborted || !this.#state.playing || !this.#video.hasAttribute('src')) return
       this.#set({ playing: false })
       this.#listener.blocked?.()
     })
@@ -334,7 +342,8 @@ export class Playback {
     // The browser plays the sound of this file, but not its picture.
     if (!converted && !this.#video.videoWidth) return this.#nextMode()
     if (!this.#hls && this.#at) this.#video.currentTime = this.#at
-    this.#set({ phase: 'ready', converting: false })
+    // hls.js can already wait for the next segment.
+    this.#set({ phase: 'ready', converting: this.#hls ? this.#state.converting : false })
   }
 
   async #mediaError(): Promise<void> {
