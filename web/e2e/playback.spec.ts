@@ -216,6 +216,38 @@ for (const [kind, fixture] of [
   })
 }
 
+test('a paused video survives two expired sessions', async ({ page, gallery }) => {
+  const tokens = sessionsOf(page)
+  await open(page, gallery, 'remux/h264_aac.flv')
+  await play(page)
+  await expectMoving(page)
+  await press(page, 'Pause')
+  for (const expired of [0, 1]) {
+    await gallery.api('DELETE', `/api/playback/${tokens[expired]}`)
+    await page.evaluate(() => void document.dispatchEvent(new Event('visibilitychange')))
+    await expect.poll(() => tokens.length).toBe(expired + 2)
+    await expect(page.getByRole('slider', { name: 'Seek' })).toBeEnabled()
+  }
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await press(page, 'Play')
+  await expectMoving(page)
+})
+
+test('a touch that moves a little shows the controls', async ({ page, gallery }) => {
+  await open(page, gallery, 'mpeg2_long/mpeg2_1080p_10min.mpg')
+  await play(page)
+  await expectMoving(page)
+  const player = page.locator('.player')
+  await expect(player).toHaveClass(/hidden/, { timeout: 10_000 })
+  await video(page).evaluate((node: HTMLElement) => {
+    for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
+      node.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch' }))
+    }
+    node.click()
+  })
+  await expect(player).not.toHaveClass(/hidden/)
+})
+
 test('a paused player sends a heartbeat', async ({ page, gallery }) => {
   await open(page, gallery, 'remux/h264_aac.flv')
   await play(page)

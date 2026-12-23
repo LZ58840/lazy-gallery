@@ -222,8 +222,9 @@ export class Playback {
     this.#video.play().catch((error: unknown) => {
       // The other errors come from a new source, or arrive as an error event too.
       if (!(error instanceof DOMException && error.name === 'NotAllowedError')) return
-      // Without a source it says nothing about the video, which can be silent.
-      if (this.#events.signal.aborted || !this.#state.playing || !this.#video.hasAttribute('src')) return
+      // Without a source it says nothing about the video, which can be silent. hls.js can use a <source> element.
+      if (this.#events.signal.aborted || !this.#state.playing) return
+      if (!this.#hls && !this.#video.hasAttribute('src')) return
       this.#set({ playing: false })
       this.#listener.blocked?.()
     })
@@ -272,7 +273,7 @@ export class Playback {
     if (!signal.aborted) session ??= await Session.open(this.#item.id, mode, this.#at, false)
     if (signal.aborted) session?.close()
     signal.throwIfAborted()
-    session!.onended = () => this.#reopen()
+    session!.onended = () => this.#reopen(true)
     return (this.#session = session!)
   }
 
@@ -386,9 +387,13 @@ export class Playback {
     void this.#open()
   }
 
-  /** The session has ended, or the connection was interrupted. This is not a failure of the mode. */
-  #reopen(): void {
+  /**
+   * The session has ended, or the connection was interrupted. This is not a failure of the mode.
+   * `expired`: the heartbeat found no session. A paused video can live through that any number of times.
+   */
+  #reopen(expired = false): void {
     if (this.#state.phase === 'idle' || this.#state.phase === 'failed') return
+    if (expired) return void this.#open()
     if (this.#reopened) return this.#fail({ code: 'interrupted', message: 'The playback was interrupted.' })
     this.#reopened = true
     void this.#open()

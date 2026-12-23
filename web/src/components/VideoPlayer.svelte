@@ -129,9 +129,11 @@
 
   function onkeydown(event: KeyboardEvent) {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.repeat) return
+    // In a dialog and in a text field, the keys have their own meaning.
+    if (document.querySelector('dialog[open]') || (event.target as Element).matches?.('input:not([type=range])')) return
     if (event.key === ' ') {
       // Space presses the button that has the focus.
-      if (event.target instanceof Element && event.target.closest('button, a, dialog')) return
+      if (event.target instanceof Element && event.target.closest('button, a')) return
       toggle()
     } else if (event.key === 'm') setMuted(!muted)
     else if (event.key === 'f') void toggleFullscreen()
@@ -157,7 +159,7 @@
   aria-label="Video player"
   bind:this={root}
   onkeydown={onarrow}
-  onpointermove={wake}
+  onpointermove={(event) => event.pointerType === 'mouse' && wake() /* a tap has its own rule */}
   onfocusin={wake}
 >
   <!-- svelte-ignore a11y_media_has_caption, a11y_click_events_have_key_events -->

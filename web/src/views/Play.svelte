@@ -260,7 +260,7 @@
   aria-modal="true"
   aria-label="Slideshow"
   tabindex="-1"
-  onpointermove={wake}
+  onpointermove={(event) => event.pointerType === 'mouse' && wake() /* a tap has its own rule */}
   onfocusin={wake}
   {@attach takeFocus}
 >

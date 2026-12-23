@@ -261,6 +261,28 @@ test('refused sound waits for a tap', async ({ page, gallery }) => {
   await expect(button).toHaveCount(0)
 })
 
+test('refused sound waits for a tap, also with a managed media source', async ({ page, gallery }) => {
+  // As in WebKit on a phone: hls.js then uses a <source> element instead of the attribute.
+  await page.addInitScript(() => {
+    const Own = MediaSource
+    Object.assign(window, { ManagedMediaSource: class extends Own {}, MediaSource: undefined })
+    const play = HTMLMediaElement.prototype.play
+    let clicked = false
+    addEventListener('click', () => (clicked = true), true)
+    HTMLMediaElement.prototype.play = function () {
+      return clicked ? play.call(this) : Promise.reject(new DOMException('No click.', 'NotAllowedError'))
+    }
+  })
+  gallery.fixture('mpeg4/mpeg4_mp3.avi', 'one/a.avi')
+  await gallery.add('one')
+  await page.goto(`${gallery.url}/play`)
+  const button = page.getByRole('button', { name: 'Tap to continue with sound' })
+  await expect(button).toBeVisible({ timeout: 15_000 })
+  await expect(video(page).locator('source')).toHaveCount(1)
+  await button.click()
+  await expectMoving(page)
+})
+
 test('hidden controls come back for a key and a touch', async ({ page, gallery }) => {
   gallery.photos('one', 3)
   await gallery.add('one')
