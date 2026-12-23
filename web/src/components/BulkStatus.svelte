@@ -19,7 +19,9 @@
       <progress max={$work.ids.length} value={$work.done} aria-label="Progress"></progress>
     {/if}
   </div>
-{:else if $said}
+{/if}
+<!-- Also next to a change: a new album can fail while another change runs. -->
+{#if $said}
   <p class="said name" role="status">{$said}</p>
 {/if}
 

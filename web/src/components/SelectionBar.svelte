@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import { changeAlbumItems, changeTags, createAlbum, errorText } from '../api'
   import { readControls } from '../filter'
   import { say, said, start as startWork, work } from '../lib/bulk'
@@ -101,6 +102,9 @@
       ids,
     )
 
+  // An answer can come after the user has left the grid with an open dialog.
+  onDestroy(() => (dialog = null))
+
   async function addToNew(name: string) {
     const ids = selected
     naming = true
@@ -108,7 +112,8 @@
     try {
       void addTo(await createAlbum(name), ids)
     } catch (reason) {
-      problem = errorText(reason)
+      if (dialog) problem = errorText(reason)
+      else say(`The album “${name}” was not made. ${errorText(reason)}`)
     } finally {
       naming = false
     }

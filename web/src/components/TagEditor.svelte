@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SvelteSet } from 'svelte/reactivity'
   import { changeAlbumItems, changeTags, createAlbum, errorText, type ItemDetails } from '../api'
   import { refreshStatus } from '../lib/status'
   import { tagKey, used } from '../lib/tags'
@@ -19,7 +20,9 @@
   let problem = $state('')
   let said = $derived.by(() => (void id, ''))
   let choosing = $state(false)
-  let busy = $state(false)
+  /** The items whose albums change now. The user can go on to the next item in the meantime. */
+  const changing = new SvelteSet<number>()
+  const busy = $derived(changing.has(item.id))
   let input: TagInput
   const loading = $derived(item.id !== id)
   // An error can come when the user is already at another item. It then still names its own one.
@@ -53,7 +56,7 @@
   async function changeAlbum(change: () => Promise<{ id: number; name: string } | number>) {
     const target = item.id
     problem = ''
-    busy = true
+    changing.add(target)
     try {
       const result = await change()
       if (item.id === target) {
@@ -61,13 +64,13 @@
           typeof result === 'number'
             ? albums.filter((album) => album.id !== result)
             : [...albums.filter((album) => album.id !== result.id), result]
+        choosing = false
       }
-      choosing = false
       void refreshStatus()
     } catch (reason) {
       problem = `The albums of ${names.get(target)} were not changed. ${errorText(reason)}`
     } finally {
-      busy = false
+      changing.delete(target)
     }
   }
   const addTo = (album: { id: number; name: string }) =>

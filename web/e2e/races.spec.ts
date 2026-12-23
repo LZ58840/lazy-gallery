@@ -292,25 +292,128 @@ test('a late album error names its item', async ({ page, gallery }) => {
   await expect(page.getByRole('alert')).toHaveText('The albums of 0000.jpg were not changed. Something broke.')
 })
 
-/** Selects 0000.jpg and sends a new album for it, which waits for the returned function. */
-async function holdNewAlbum(page: Page, gallery: Gallery) {
+/** Holds the album change of one item until the returned function is called. */
+async function holdAlbumChange(page: Page, id: number) {
+  let release = () => {}
+  const released = new Promise<void>((done) => (release = done))
+  await page.route('**/api/albums/*/items', async (route) => {
+    if ((route.request().postDataJSON() as { add: number[] }).add[0] === id) await released
+    await route.fallback()
+  })
+  return () => release()
+}
+
+/** Opens 0000.jpg, adds it to the album Best, and goes to 0001.jpg while the answer is held. */
+async function addAndGoOn(page: Page, gallery: Gallery) {
   gallery.photos('one', 2)
   await gallery.add('one')
-  await page.goto(gallery.url)
+  await gallery.api('POST', '/api/albums', { name: 'Best', kind: 'manual' })
+  const ids = [await gallery.id('0000.jpg'), await gallery.id('0001.jpg')] as const
+  const release = await holdAlbumChange(page, ids[0])
+  await page.goto(`${gallery.url}/item/${ids[0]}`)
+  await page.getByRole('button', { name: 'Details' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add to album' })
+  await page.getByRole('button', { name: 'Add to album' }).click()
+  await dialog.getByRole('button', { name: 'Best' }).click()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await page.getByRole('button', { name: 'Next' }).click()
+  await expect(picture(page, '0001.jpg')).toBeVisible()
+  await page.getByRole('button', { name: 'Add to album' }).click()
+  await expect(dialog).toBeVisible()
+  const finish = async () => {
+    const answer = page.waitForResponse('**/api/albums/*/items')
+    release()
+    await answer
+    await page.waitForTimeout(300)
+  }
+  return { dialog, finish, next: ids[1] }
+}
+
+test('a late album change does not close the dialog of the next item', async ({ page, gallery }) => {
+  const { dialog, finish } = await addAndGoOn(page, gallery)
+  await dialog.getByRole('textbox').fill('Bes')
+  await finish()
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('textbox')).toHaveValue('Bes')
+  expect(await gallery.names('?album=1')).toEqual(['0000.jpg'])
+})
+
+test('a late album change does not touch the change of the next item', async ({ page, gallery }) => {
+  const { dialog, finish, next } = await addAndGoOn(page, gallery)
+  const best = dialog.getByRole('button', { name: 'Best' })
+  await expect(best).toBeEnabled()
+  await failOnce(page, '**/api/albums/*/items')
+  await best.click()
+  await expect(dialog.getByRole('alert')).toHaveText('The albums of 0001.jpg were not changed. Something broke.')
+  const release = await holdAlbumChange(page, next)
+  await best.click()
+  await expect(best).toBeDisabled()
+  await finish()
+  await expect(best).toBeDisabled()
+  release()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(() => count(gallery, 'album=1')).toBe(2)
+})
+
+/** Selects 0000.jpg and sends a new album for it, which waits for the returned function. */
+async function holdNewAlbum(page: Page, gallery: Gallery, broken = false) {
+  gallery.photos('one', 2)
+  await gallery.add('one')
+  await page.goto(`${gallery.url}/status`)
+  await page.getByRole('link', { name: 'Library', exact: true }).click()
   await page.getByRole('link', { name: '0000.jpg,' }).click({ modifiers: ['ControlOrMeta'] })
   await bar(page).getByRole('button', { name: 'Add to album' }).click()
+  if (broken) {
+    await page.route('**/api/albums', (route) =>
+      route.request().method() === 'POST' ? route.fulfill(BROKEN) : route.fallback(),
+    )
+  }
   const release = await hold(page, '**/api/albums')
   const sent = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/albums'))
   await page.getByRole('dialog').getByRole('textbox').fill('Late')
   await page.keyboard.press('Enter')
   await sent
+  return release
+}
+
+async function closeDialog(page: Page) {
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  return release
+}
+
+test('an album that could not be made is named after the dialog is closed', async ({ page, gallery }) => {
+  const release = await holdNewAlbum(page, gallery, true)
+  await closeDialog(page)
+  release()
+  await expect(bar(page)).toContainText('The album “Late” was not made. Something broke.')
+})
+
+test('an album that could not be made is named in another view, also next to a failed change', async ({ page, gallery }) => {
+  const release = await holdNewAlbum(page, gallery, true)
+  await page.goBack() // the dialog is still open
+  await expect(page).toHaveURL(`${gallery.url}/status`)
+  await page.getByRole('link', { name: 'Library', exact: true }).click()
+  await failTag(page)
+  await page.getByRole('link', { name: 'Status', exact: true }).click()
+  release()
+  await expect(bar(page)).toContainText('The album “Late” was not made. Something broke.')
+  await expect(bar(page).getByRole('button', { name: 'Try the other 1' })).toBeVisible()
+})
+
+/** Adds a tag to 0001.jpg in the grid, which fails. */
+async function failTag(page: Page) {
+  await page.getByRole('link', { name: '0001.jpg,' }).click({ modifiers: ['ControlOrMeta'] })
+  await failOnce(page, '**/api/items/tags')
+  await bar(page).getByRole('button', { name: 'Tags' }).click()
+  await page.getByRole('dialog').getByRole('combobox').fill('trip')
+  await page.getByRole('dialog').getByRole('button', { name: 'Add to 1 item' }).click()
+  await expect(bar(page).getByRole('alert')).toHaveText('Something broke.')
 }
 
 test('no other bulk change can start while an album is made', async ({ page, gallery }) => {
   const release = await holdNewAlbum(page, gallery)
+  await closeDialog(page)
   await expect(bar(page).getByRole('button', { name: 'Tags' })).toBeDisabled()
   await expect(bar(page).getByRole('button', { name: 'Add to album' })).toBeDisabled()
   release()
@@ -320,15 +423,11 @@ test('no other bulk change can start while an album is made', async ({ page, gal
 
 test('a late album waits for a bulk change that failed', async ({ page, gallery }) => {
   const release = await holdNewAlbum(page, gallery)
+  await closeDialog(page)
   await page.getByRole('link', { name: 'Status', exact: true }).click()
   await expect(tiles(page)).toHaveCount(0)
   await page.getByRole('link', { name: 'Library', exact: true }).click()
-  await page.getByRole('link', { name: '0001.jpg,' }).click({ modifiers: ['ControlOrMeta'] })
-  await failOnce(page, '**/api/items/tags')
-  await bar(page).getByRole('button', { name: 'Tags' }).click()
-  await page.getByRole('dialog').getByRole('combobox').fill('trip')
-  await page.getByRole('dialog').getByRole('button', { name: 'Add to 1 item' }).click()
-  await expect(bar(page).getByRole('alert')).toHaveText('Something broke.')
+  await failTag(page)
   const made = page.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith('/api/albums'))
   release()
   await made
