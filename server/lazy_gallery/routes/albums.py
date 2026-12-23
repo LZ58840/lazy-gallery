@@ -134,13 +134,15 @@ def _change(
 def _describe(connection: sqlite3.Connection, album_id: int | None = None) -> list[dict]:
     """All albums or one, with the number of items that are not missing, and the newest one as cover."""
     one, params = ("", ()) if album_id is None else (" AND a.id = ?", (album_id,))
+    # CROSS JOIN keeps the order of the tables, so SQLite does not start with all items.
     # With max(), SQLite takes the other columns from the row with the highest value.
     manual = {
         row["album_id"]: row
         for row in connection.execute(
             f"""SELECT a.id AS album_id, count(*) AS count, i.id, i.revision,
                        max(i.taken_at || printf('%020d', i.id))
-                FROM albums a JOIN album_items ai ON ai.album_id = a.id JOIN items i ON i.id = ai.item_id
+                FROM albums a CROSS JOIN album_items ai ON ai.album_id = a.id
+                     CROSS JOIN items i ON i.id = ai.item_id
                 WHERE i.missing_since IS NULL{one} GROUP BY a.id""",
             params,
         )

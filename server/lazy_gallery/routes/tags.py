@@ -24,11 +24,12 @@ class TagChange(BaseModel):
 @router.get("/api/tags")
 def list_tags(request: Request) -> dict:
     with request.app.state.db.read() as connection:
-        # Two counts, because a look at every item of every tag would take much longer.
+        # Two counts, because a look at every item of every tag would take much longer. CROSS JOIN keeps
+        # the order of the tables, so SQLite starts with the few missing items.
         rows = connection.execute(
             """WITH assigned AS (SELECT tag_id, count(*) AS items FROM item_tags GROUP BY tag_id),
                     missing AS (SELECT it.tag_id, count(*) AS items
-                                FROM items i JOIN item_tags it ON it.item_id = i.id
+                                FROM items i CROSS JOIN item_tags it ON it.item_id = i.id
                                 WHERE i.missing_since IS NOT NULL GROUP BY it.tag_id)
                SELECT t.name, a.items - coalesce(m.items, 0) AS count
                FROM assigned a JOIN tags t ON t.id = a.tag_id LEFT JOIN missing m ON m.tag_id = a.tag_id
