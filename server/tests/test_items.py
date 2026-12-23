@@ -123,6 +123,22 @@ def test_around_an_item_outside_the_view(client, library):
     assert client.get("/api/items?around=x").status_code == 404
 
 
+def test_page_at_a_position(client, library):
+    view = library[::-1]  # newest first
+    for position in range(len(view)):
+        answer = client.get(f"/api/items?position={position}&limit=2").json()
+        assert (answer["first_position"], ids(answer)) == (position, view[position : position + 2])
+        assert answer["ignored"] == []
+    answer = client.get("/api/items?position=99&limit=2").json()
+    assert (answer["first_position"], ids(answer)) == (4, view[4:])
+    for wrong in ("x", "-1", "²", "9" * 30):
+        answer = client.get(f"/api/items?position={wrong}&limit=2").json()
+        assert ids(answer) == view[:2]
+        assert "first_position" not in answer
+    cursor = client.get("/api/items?limit=2").json()["next_cursor"]
+    assert ids(client.get(f"/api/items?position=5&limit=2&cursor={cursor}").json()) == view[2:4]
+
+
 def test_count(client, library):
     assert client.get("/api/items/count").json() == {"count": 6}
     assert client.get("/api/items/count?type=video").json() == {"count": 1}

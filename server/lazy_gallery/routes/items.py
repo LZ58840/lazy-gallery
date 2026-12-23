@@ -70,14 +70,24 @@ NOTICES = {
 
 
 @router.get("")
-def page(request: Request, cursor: str | None = None, limit: str = "", around: str | None = None) -> dict:
-    # A wrong limit is ignored, like every wrong value of the querystring.
+def page(
+    request: Request,
+    cursor: str | None = None,
+    limit: str = "",
+    around: str | None = None,
+    position: str = "",
+) -> dict:
+    # A wrong limit or position is ignored, like every wrong value of the querystring.
     size = min(max(int(limit), 1), MAX_PAGE) if limit.isascii() and limit.isdigit() else PAGE
+    at_index = cursor is None and position.isascii() and position.isdigit() and len(position) <= 18
     with request.app.state.db.read() as connection:
         parsed, view = _view(request, connection)
         extra = {}
         try:
-            if around is None:
+            if around is None and at_index:
+                found, first = query.page_at(connection, view, int(position), size)
+                extra = {"first_position": first}
+            elif around is None:
                 found = query.page(connection, view, size, _cursor(cursor))
             else:
                 item_id = _current(connection, _item_id(around))

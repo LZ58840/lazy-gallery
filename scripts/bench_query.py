@@ -76,6 +76,7 @@ def measure(api: Api, querystring: str) -> tuple[int, dict[str, float]]:
     if first["items"]:
         middle = first["items"][len(first["items"]) // 2]["id"]
         requests["around"] = f"/api/items?{querystring}&around={middle}"
+        requests["middle"] = f"/api/items?{querystring}&position={total // 2}"
         requests["neighbors"] = f"/api/items/{middle}/neighbors?{querystring}"
     if cursor := first["next_cursor"]:
         requests["next page"] = f"/api/items?{querystring}&cursor={cursor}"
@@ -89,7 +90,7 @@ def run(api: Api) -> bool:
     card = api.json("/api/items?limit=1")["items"][0]
     if not api.get(f"/api/items/{card['id']}/thumb?r={card['revision']}").startswith(b"RIFF"):
         sys.exit("The thumbnail is not a WebP image.")
-    kinds = ("page", "next page", "around", "neighbors", "count")
+    kinds = ("page", "next page", "middle", "around", "neighbors", "count")
     print(f"95th percentile of {REPEATS} requests, in ms. The limit is {LIMIT_MS}.")
     print(*(f"{kind:>9}" for kind in kinds), f"{'items':>8}", " filter")
     good = True

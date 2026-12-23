@@ -122,6 +122,11 @@ class View:
             (*params, limit),
         )
 
+    def at(self, index: int, limit: int) -> Statement:
+        """The items from a 0-based index on. The skipped rows are read from the index only."""
+        sql, params = self.select(limit)
+        return f"{sql} OFFSET ?", (*params, index)
+
     def step(self, count: int, start: Cursor | None, back: bool) -> Statement:
         """The place that is `count` items after `start`, without a look at the sets."""
         where, params = self.plain
@@ -495,6 +500,15 @@ def page(conn: Connection, view: View, limit: int, cursor: Cursor | None = None)
     if back:
         return _page(view, rows[::-1], has_previous=more, has_next=True)
     return _page(view, rows, has_previous=cursor is not None, has_next=more)
+
+
+def page_at(conn: Connection, view: View, index: int, limit: int) -> tuple[Page, int]:
+    """The page that starts at a 0-based index, and its index. After the end: the last page."""
+    rows = conn.execute(*view.at(index, limit + 1)).fetchall()
+    if not rows and index:
+        index = max(0, count(conn, view) - limit)
+        rows = conn.execute(*view.at(index, limit + 1)).fetchall()
+    return _page(view, rows[:limit], has_previous=index > 0, has_next=len(rows) > limit), index
 
 
 type _Rows = list[tuple[str, int]]  # sort values and ids

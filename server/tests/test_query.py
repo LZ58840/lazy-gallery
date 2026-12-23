@@ -556,6 +556,28 @@ def test_page_around(library, walk, querystring):
     assert query.page_around(library.conn, view, 10**9, 11) is None
 
 
+@pytest.mark.parametrize("querystring", ["", "sort=name&order=asc&any=ben", "missing=1", "folder=Phone/2024"])
+def test_page_at(library, walk, querystring):
+    random_library(library, 3)
+    view = library.view(querystring)
+    expected = library.ids(querystring)
+    for index in range(len(expected)):
+        page, first = query.page_at(library.conn, view, index, 11)
+        assert first == index
+        assert page.ids == tuple(expected[index : index + 11])
+        assert bool(page.previous) == (index > 0)
+        assert bool(page.next) == (index + 11 < len(expected))
+        if page.previous:
+            before = query.page(library.conn, view, 11, page.previous).ids
+            assert before == tuple(expected[max(0, index - 11) : index])
+        if page.next:
+            assert query.page(library.conn, view, 1, page.next).ids == (expected[index + 11],)
+    # The view got shorter since the count: the last page.
+    page, first = query.page_at(library.conn, view, 10**17, 11)
+    assert (first, page.ids, page.next) == (max(0, len(expected) - 11), tuple(expected[-11:]), None)
+    assert query.page_at(library.conn, library.view("tag=nobody"), 5, 11) == (query.Page((), None, None), 0)
+
+
 def test_neighbors(library, walk):
     random_library(library, 5)
     querystring = "tag=anna&sort=name"
@@ -650,8 +672,13 @@ def test_plan_without_sort(library, sort, order):
     place = Cursor(sort, "m", 5)
     for filters in ("", "&type=photo", "&from=2024-01-01&type=photo&folder=P&tag=x&not=y"):
         view = library.view(f"sort={sort}&order={order}{filters}")
-        for statement in (view.select(9), view.select(9, place, back=True), view.select(9, place, probe=True),
-                          view.step(9, place, back=False)):  # fmt: skip
+        for statement in (
+            view.select(9),
+            view.at(80_000, 9),
+            view.select(9, place, back=True),
+            view.select(9, place, probe=True),
+            view.step(9, place, back=False),
+        ):
             lines = plan(library, statement)
             assert lines[0].startswith(index)
             assert not any("TEMP B-TREE" in line for line in lines)
@@ -685,6 +712,7 @@ def test_plan_of_sets(library, monkeypatch, querystring, listed, probed):
     for statement in (
         view.select(9),
         view.select(9, place),
+        view.at(80_000, 9),
         view.measure(place),
         view.around(place, place, 9, 9),
     ):

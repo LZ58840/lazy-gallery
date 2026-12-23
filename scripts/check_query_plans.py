@@ -38,6 +38,7 @@ def problems(connection: sqlite3.Connection, querystring: str) -> list[str]:
         "later page": view.select(200, place),
         "earlier page": view.select(200, place, back=True),
         "page with probes": view.select(200, place, probe=True),
+        "page at an index": view.at(80_000, 200),
         "count": view.count(),
         "measure": view.measure(place),
         "around": view.around(place, place, 100, 100),
