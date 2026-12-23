@@ -48,6 +48,15 @@ export interface ItemDetails extends ItemCard {
   taken_from: string
   files: ItemFile[]
   display_url: string
+  /** MIME types with codecs, for the original file and for a repackaged one. Null: not read yet. */
+  playback: null | { original_type: string | null; remux_type: string | null; duration_ms: number | null }
+  has_audio: boolean
+}
+
+export interface PlaybackStatus {
+  state: 'waiting' | 'running' | 'ready' | 'failed'
+  progress: number | null
+  error: null | { code: string; message: string }
 }
 
 export interface Neighbor {
@@ -113,6 +122,7 @@ export interface Status {
   issue_count: number
   folders: number
   items: number
+  slideshow_seconds: number
   change: number
 }
 
@@ -140,6 +150,7 @@ async function send<T>(method: string, path: string, body?: unknown, signal?: Ab
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
     signal,
+    keepalive: method === 'DELETE', // the end of a playback is sent while the page closes
   })
   const answer = response.status === 204 ? undefined : await response.json().catch(() => undefined)
   if (response.ok) return answer as T
@@ -150,7 +161,8 @@ async function send<T>(method: string, path: string, body?: unknown, signal?: Ab
 }
 
 // These keys select a page, not a view. In the address of the page they must have no effect.
-const PAGE_KEYS = new Set(['cursor', 'limit', 'around', 'position'])
+// `native` is the debug setting of the video player.
+const PAGE_KEYS = new Set(['cursor', 'limit', 'around', 'position', 'native'])
 
 export function itemsQuery(search: string, page: Record<string, string | number | undefined> = {}): string {
   const filter = parsePairs(search).filter(([key]) => !PAGE_KEYS.has(key))
@@ -180,6 +192,14 @@ export const thumbUrl = (item: { id: number; revision: number }) =>
 
 export const originalUrl = (id: number, file?: number) =>
   `/api/items/${id}/original${file === undefined ? '' : `?file=${file}`}`
+
+export const openPlayback = (id: number, mode: 'remux' | 'hls', start_seconds: number, prepare: boolean) =>
+  send<{ token: string; url: string }>('POST', `/api/items/${id}/playback`, { mode, start_seconds, prepare })
+export const getPlayback = (token: string, signal?: AbortSignal) =>
+  send<PlaybackStatus>('GET', `/api/playback/${token}`, undefined, signal)
+export const activatePlayback = (token: string) => send<void>('POST', `/api/playback/${token}/activate`)
+export const beatPlayback = (token: string) => send<void>('POST', `/api/playback/${token}/heartbeat`)
+export const closePlayback = (token: string) => send<void>('DELETE', `/api/playback/${token}`)
 
 export const getStatus = () => send<Status>('GET', '/api/status')
 export const startScan = () => send<unknown>('POST', '/api/scans')

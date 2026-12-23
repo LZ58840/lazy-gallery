@@ -92,6 +92,22 @@ test('reload and Back return to the same place with at most 3 pages', async ({ p
   expect(pages.length).toBeLessThanOrEqual(3)
 })
 
+test('a reload keeps the place of a jump whose items came late', async ({ page, gallery }) => {
+  gallery.photos('many', 2500)
+  await gallery.add('many')
+  await page.goto(gallery.url)
+  await expect(page.getByText('2,500 items')).toBeVisible()
+  await page.route(/\/api\/items\?/, async (route) => {
+    await new Promise((done) => setTimeout(done, 500))
+    await route.continue().catch(() => {}) // the page can have stopped the request
+  })
+  await scrollPage(page, { part: 0.9 })
+  const name = (await visibleNames(page))[12]!
+  const place = await placeOf(page, name)
+  await page.reload()
+  await expectPlace(page, name, place)
+})
+
 test('a new width keeps the first item in the window', async ({ page, gallery }) => {
   gallery.photos('many', 600)
   await gallery.add('many')

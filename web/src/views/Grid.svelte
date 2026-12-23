@@ -170,7 +170,11 @@
         const spare = Math.min(100, cells.end - cells.first)
         const wanted = { first: Math.max(0, cells.first - spare), end: Math.min(total, cells.end + spare) }
         const step = virtual.nextStep(loaded, wanted)
-        if (!step) return
+        if (!step) {
+          // After a jump, the item at the edge is known only now.
+          if (settled) save()
+          return
+        }
         const far = wanted.end < loaded.start || wanted.first > loaded.start + loaded.items.length
         const limit = far ? LARGE_PAGE : PAGE
         if (step === 'next' || step === 'previous') {
@@ -218,8 +222,9 @@
   }
 
   function save() {
-    if (covered || !loaded) return
-    const from = anchor()
+    if (covered || !placed) return
+    // At the start there is no item to return to, so that newer items appear.
+    const from = atStart() ? { around: undefined, offset: undefined } : anchor()
     if (from) remember(from)
   }
 

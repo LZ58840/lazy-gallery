@@ -5,6 +5,7 @@
   import type { ItemDetails, Neighbor, Neighbors } from '../api'
   import Icon from '../components/Icon.svelte'
   import MediaImage from '../components/MediaImage.svelte'
+  import VideoPlayer from '../components/VideoPlayer.svelte'
   import { formatBytes, formatDuration, formatNumber, formatTime, plural } from '../lib/format'
   import { status } from '../lib/status'
   import { itemHref, navigate, remember, route } from '../router'
@@ -21,11 +22,12 @@
   /** Items next to this one, loaded early. */
   let near = new Map<number, Promise<ItemDetails>>()
   let task = new AbortController()
+  /** Rises with other content. A merge into another item keeps the content, so a video plays on. */
+  let content = $state(0)
 
   const primary = $derived(item?.files.find((file) => file.present) ?? item?.files[0])
   const video = $derived(item?.media_type === 'video')
-  // One file for the whole playback, although the item can have several.
-  const source = $derived(!item ? '' : video ? originalUrl(item.id, primary?.id) : item.display_url)
+  const source = $derived(item?.display_url ?? '')
   const copies = $derived(item?.files.filter((file) => file.present).length ?? 0)
 
   async function open() {
@@ -43,6 +45,8 @@
         getNeighbors(id, search, position, signal),
       ])
       if (signal.aborted) return
+      const merged = found.id !== id && item?.id === id
+      if (!merged && (item?.id !== found.id || item.revision !== found.revision)) content += 1
       item = found
       around = neighbors
       remember({ position: neighbors.position })
@@ -100,11 +104,10 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
-    if (event.altKey || event.ctrlKey || event.metaKey) return
-    const inVideo = event.target instanceof HTMLVideoElement
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
     if (event.key === 'Escape' && !document.fullscreenElement) close()
-    else if (event.key === 'ArrowLeft' && !inVideo) go(around?.previous)
-    else if (event.key === 'ArrowRight' && !inVideo) go(around?.next)
+    else if (event.key === 'ArrowLeft') go(around?.previous)
+    else if (event.key === 'ArrowRight') go(around?.next)
     else if (event.key === 'i') details = !details
     else return
     event.preventDefault()
@@ -123,10 +126,8 @@
       return
     }
     const target = event.target as Element
-    // The lower part of a video holds its controls.
-    const controls = target instanceof HTMLVideoElement && event.clientY > target.getBoundingClientRect().bottom - 80
-    if (event.pointerType === 'mouse' || controls || (visualViewport?.scale ?? 1) > 1.01) return
-    if (target.closest('button, a')) return
+    if (event.pointerType === 'mouse' || (visualViewport?.scale ?? 1) > 1.01) return
+    if (target.closest('button, a, .controls')) return
     pointer = event.pointerId
     startX = event.clientX
   }
@@ -179,30 +180,17 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="stage" onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
     {#if item}
-      {#key source}
+      {#key video ? content : source}
         <div class={["media", { dragged: drag !== 0 }]} style:transform="translateX({drag}px)">
-          {#if failed === source}
+          {#if video}
+            <VideoPlayer {item} />
+          {:else if failed === source}
             <div class="message">
               <Icon name="broken" size={32} />
-              <p>
-                {video
-                  ? 'This browser cannot play this video.'
-                  : 'This photo cannot be shown. The file may be damaged or not available now.'}
-              </p>
+              <p>This photo cannot be shown. The file may be damaged or not available now.</p>
               {#if item.error}<p class="muted name">{item.error}</p>{/if}
               <a class="button" href={originalUrl(item.id, primary?.id)} download={item.name}>Download original</a>
             </div>
-          {:else if video}
-            <!-- svelte-ignore a11y_media_has_caption -->
-            <video
-              src={source}
-              poster={thumbUrl(item)}
-              controls
-              playsinline
-              preload="metadata"
-              aria-label={item.name}
-              onerror={() => (failed = source)}
-            ></video>
           {:else}
             {#if ready !== source}<div class="layer soft"><MediaImage src={thumbUrl(item)} alt="" /></div>{/if}
             <div class="layer">
@@ -315,11 +303,6 @@
   }
   .soft {
     filter: blur(6px);
-  }
-  video {
-    width: 100%;
-    height: 100%;
-    background: #000;
   }
   .message {
     position: absolute;
