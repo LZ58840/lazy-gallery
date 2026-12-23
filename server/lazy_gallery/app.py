@@ -21,10 +21,11 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
 
 from . import routes
-from .config import Config
+from .config import Config, ConfigError, claim_folder
 from .db import Database, make_backup
 from .errors import add_error_handlers
 from .jobs import Jobs
+from .library.folders import check_own_folders
 from .library.metadata import probe_item
 from .library.scan import Scanner
 from .media.cache import Cache
@@ -56,6 +57,13 @@ class Page(StaticFiles):
 def create_app(config: Config, dist: Path | None = None) -> FastAPI:
     """dist is the folder of the built page. Without it, the app has only the API."""
     db = Database(config.database)
+    try:
+        check_own_folders(db, config.home)
+        for folder in (config.backups, config.thumbs, config.cache):
+            claim_folder(folder)
+    except ConfigError:
+        db.close()
+        raise
     jobs = Jobs(db)
     cache = Cache(db, config)
     jobs.register("backup", lambda job: make_backup(db, config.backups, datetime.date.today()))

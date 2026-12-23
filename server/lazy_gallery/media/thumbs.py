@@ -5,7 +5,7 @@ When a new revision gets its thumbnail, the job deletes the old ones. A merge de
 code that applies the merge must call delete_thumbs() for the old id after its commit.
 
 A display copy counts in the cache limit, so it has a row in cache_entries. Every cache entry owns the
-folder cache/<entry id>/, see entry_folder() in cache.py. The name does not contain the item id, because
+folder cache/entry-<id>/, see entry_folder() in cache.py. The name does not contain the item id, because
 a merge can give an entry to another item.
 """
 
@@ -18,7 +18,7 @@ from typing import BinaryIO
 
 from PIL import Image, ImageOps
 
-from ..config import Config
+from ..config import Config, claim_folder
 from ..db import Database, utc_now
 from ..jobs import Job
 from ..library.item_files import ItemFile, run_item_job
@@ -39,6 +39,7 @@ def thumb_path(config: Config, item_id: int, revision: int) -> Path:
 
 
 def delete_thumbs(config: Config, item_id: int, *, keep: Path | None = None) -> None:
+    claim_folder(config.thumbs)
     for path in thumb_path(config, item_id, 0).parent.glob(f"{item_id}-*.webp"):
         if path != keep:
             path.unlink(missing_ok=True)
@@ -68,6 +69,7 @@ def make_thumb(db: Database, config: Config, job: Job) -> None:
 
     def save(connection: sqlite3.Connection, file: ItemFile, data: bytes) -> None:
         path = thumb_path(config, file.item_id, file.revision)
+        claim_folder(config.thumbs)
         _write(path, data)
         db.after_commit(lambda: delete_thumbs(config, file.item_id, keep=path))
 
@@ -85,6 +87,7 @@ def make_display(db: Database, config: Config, cache: Cache, job: Job) -> None:
         return data
 
     def save(connection: sqlite3.Connection, file: ItemFile, data: bytes) -> None:
+        claim_folder(config.cache)
         entry = add_display_entry(connection, file.item_id, file.revision, len(data))
         _write(entry_folder(config, entry) / "display.jpg", data)
 

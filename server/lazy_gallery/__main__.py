@@ -123,7 +123,7 @@ def main() -> None:
 def start(config: Config, dist: Path | None) -> FastAPI:
     try:
         return create_app(config, dist)
-    except RuntimeError as error:  # SQLite is too old, or the database is too new
+    except (ConfigError, RuntimeError) as error:  # also: SQLite is too old, or the database is too new
         sys.exit(str(error))
 
 

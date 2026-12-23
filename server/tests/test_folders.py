@@ -1,4 +1,5 @@
 import os
+import shutil
 import threading
 from pathlib import Path
 
@@ -62,6 +63,10 @@ def test_invalid_folder_is_refused(api, library, config):
     (library.root / "closed").mkdir(mode=0)
     (library.root / "into_home").symlink_to(config.home)
     (library.root / "into_photos").symlink_to(library.root / "Photos/sub")
+    for own in ("cache", "thumbs", "backups"):
+        (config.home.parent / f"disk_{own}/sub").mkdir(parents=True)
+        shutil.rmtree(config.home / own)
+        (config.home / own).symlink_to(config.home.parent / f"disk_{own}/sub")
     assert add(api, library.root / "Photos").status_code == 201
     before = library.rows("SELECT * FROM folders"), library.rows("SELECT * FROM jobs")
     for path, status, word in (
@@ -78,6 +83,9 @@ def test_invalid_folder_is_refused(api, library, config):
         (config.home.parent, 400, "app data"),
         ("/", 400, "app data"),
         (library.root / "into_home", 400, "app data"),
+        (config.home.parent / "disk_cache", 400, "app data"),
+        (config.home.parent / "disk_thumbs/sub", 400, "app data"),
+        (config.home.parent / "disk_backups", 400, "app data"),
         (library.root / "Photos", 409, "Photos"),
         (library.root / "Photos/sub", 409, "Photos"),
         (library.root / "Photos/../Photos/sub", 409, "Photos"),

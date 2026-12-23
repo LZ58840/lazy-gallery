@@ -1,6 +1,8 @@
 """The limit for converted videos and display copies, and the sessions that keep them.
 
-Every row of cache_entries owns the folder cache/<entry id>/. "In use" means the bytes on the disk plus
+Every row of cache_entries owns the folder cache/entry-<id>/. The app deletes nothing else in cache/.
+
+"In use" means the bytes on the disk plus
 the part of each reservation that is not written yet, so for one entry the larger of the two numbers.
 
     session = cache.open(item_id, revision, "hls", profile, size, prepare=False)    # reserves the size
@@ -17,6 +19,7 @@ Sizes are bytes. Tests replace the clock and the free space.
 
 import datetime
 import logging
+import re
 import secrets
 import shutil
 import sqlite3
@@ -26,7 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..config import Config
+from ..config import Config, claim_folder
 from ..db import Database
 from ..errors import ApiError
 
@@ -45,7 +48,7 @@ class Session:
 
 
 def entry_folder(config: Config, entry_id: int) -> Path:
-    return config.cache / str(entry_id)
+    return config.cache / f"entry-{entry_id}"
 
 
 class Cache:
@@ -64,14 +67,14 @@ class Cache:
         self._free_space = free_space or (lambda: shutil.disk_usage(config.cache).free)
         self._sessions: dict[str, Session] = {}
         self._lock = threading.RLock()  # always taken before the writer lock of the database
-        config.cache.mkdir(exist_ok=True)
+        claim_folder(config.cache)
 
     def clean(self) -> None:
         """Repairs the cache after a stop or a crash. Call it before the first session."""
         with self._lock:
-            entries = {str(entry["id"]): entry for entry in self._entries()}
+            entries = {f"entry-{entry['id']}": entry for entry in self._entries()}
             for folder in self._config.cache.iterdir():
-                if folder.name.isdigit() and folder.name not in entries:
+                if re.fullmatch("entry-[0-9]+", folder.name) and folder.name not in entries:
                     shutil.rmtree(folder, ignore_errors=True)
             for entry in entries.values():
                 folder = entry_folder(self._config, entry["id"])
@@ -131,6 +134,7 @@ class Cache:
                 ).fetchone()
             if row is None:
                 raise ApiError(503, "not_ready", "This item has just changed. Try again.")
+            claim_folder(self._config.cache)
             entry_folder(self._config, row["id"]).mkdir(exist_ok=True)
             session = Session(secrets.token_hex(16), row["id"], prepare, self.clock())
             self._sessions[session.token] = session
@@ -262,6 +266,7 @@ class Cache:
 
     def _remove(self, entry: sqlite3.Row) -> bool:
         """Deletes an entry. If a file cannot be deleted, the entry still counts and is tried again later."""
+        claim_folder(self._config.cache)
         with self._db.write() as connection:
             connection.execute("UPDATE cache_entries SET state = 'deleting' WHERE id = ?", (entry["id"],))
         try:

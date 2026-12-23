@@ -397,6 +397,8 @@ class Scanner:
             job.check()
             try:
                 resolved = resolve_folder(folder.path, self._config.home)
+                if resolved != folder.path:
+                    raise BadFolder("This folder was replaced by a link to another folder.")
                 if any(overlaps(resolved, other) for other in roots.values()):
                     raise BadFolder("This folder contains, or is inside, another source folder.")
                 self._walk_folder(job, folder, walk)

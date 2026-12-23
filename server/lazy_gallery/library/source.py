@@ -5,8 +5,8 @@
     with open_source(root, rel_path) as file: ...     a checked, open file for reading
     ffmpeg_input(root, rel_path)          a checked "file:/..." argument. Call it just before ffmpeg starts.
 
-root is folders.path and rel_path is files.rel_path. open_source() and ffmpeg_input() raise an OSError
-if the file is gone, cannot be read, is not a regular file, or is outside the source folder.
+root is folders.path, which had no symlinks when it was added, and rel_path is files.rel_path. If root is
+behind a symlink now, everything in it is outside. open_source() and ffmpeg_input() raise an OSError if the file is gone, cannot be read, is not a regular file, or is outside the source folder.
 To check that a file has not changed, compare file_state(file) with size and mtime_ns of the files row.
 """
 
@@ -16,6 +16,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
+
+from ..config import own_folders
 
 # Extension: content type. Only these files are indexed. SVG is not here, because it can hold scripts.
 PHOTO_TYPES = {
@@ -88,7 +90,7 @@ def resolve_folder(path: str, home: Path) -> str:
         raise BadFolder("The path is not valid.") from None
     except OSError as error:
         raise BadFolder(f"This folder cannot be read: {error.strerror}.") from None
-    if overlaps(resolved, os.path.realpath(home)):
+    if any(overlaps(resolved, os.path.realpath(own)) for own in own_folders(home)):
         raise BadFolder("This folder contains, or is inside, the folder with the app data.")
     return resolved
 
@@ -211,5 +213,5 @@ def _open_checked(root: str | Path, rel_path: str) -> tuple[BinaryIO, str]:
 
 
 def _check_inside(root: str | Path, resolved: str) -> None:
-    if not Path(resolved).is_relative_to(os.path.realpath(root, strict=True)):
+    if not Path(resolved).is_relative_to(root):
         raise OutsideSource(f"outside the source folder: {resolved}")

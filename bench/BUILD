@@ -9,6 +9,7 @@ target(
     deps = PYTHON_DEPS + [
         file("scripts/seed_100k.py", abs = True),
         file("server/lazy_gallery/__init__.py", abs = True),
+        file("server/lazy_gallery/config.py", abs = True),
         file("server/lazy_gallery/db.py", abs = True),
         glob("server/lazy_gallery/schema/*.sql", abs = True),
     ],

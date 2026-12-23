@@ -4,9 +4,11 @@ The functions raise ApiError for a change that is refused. They change only the 
 source file. Every change except a new name cancels the running scan and queues a new one.
 """
 
+import os
 import sqlite3
 from pathlib import Path
 
+from ..config import ConfigError, own_folders
 from ..db import Database, utc_now
 from ..errors import ApiError
 from ..jobs import Jobs
@@ -142,6 +144,19 @@ def confirm_empty(db: Database, jobs: Jobs, folder_id: int) -> int:
     with db.write() as connection:
         get_folder(connection, folder_id)
         return restart_scan(connection, jobs, [folder_id])
+
+
+def check_own_folders(db: Database, home: Path) -> None:
+    """Run at the start: a folder of the app can be a new link into a source folder."""
+    with db.read() as connection:
+        sources = [row["path"] for row in connection.execute("SELECT path FROM folders WHERE active = 1")]
+    for own in own_folders(home):
+        for source in sources:
+            if overlaps(os.path.realpath(own), source):
+                raise ConfigError(
+                    f"The folder {own} contains, or is inside, the source folder {source}. "
+                    "Link to another folder."
+                )
 
 
 def _resolve(path: str, home: Path) -> str:

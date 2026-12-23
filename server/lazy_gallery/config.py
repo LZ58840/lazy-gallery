@@ -6,8 +6,39 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 
 
+MARKER = ".lazy-gallery"
+
+
 class ConfigError(Exception):
     """The message is for the user."""
+
+
+def own_folders(home: Path) -> tuple[Path, ...]:
+    """The folders of the app. Each one can be a link, for example to a bigger disk."""
+    return home, home / "backups", home / "thumbs", home / "cache"
+
+
+def claim_folder(folder: Path) -> None:
+    """Makes sure that a folder belongs to the app. Call it before a write or a delete in the folder.
+
+    The marker file shows it. Only a new or an empty folder gets the marker, because the folder can be a
+    link to a disk with the files of somebody else.
+    """
+    marker = folder / MARKER
+    try:
+        if marker.is_file():
+            return
+        folder.mkdir(exist_ok=True)
+        filled = any(folder.iterdir())
+        if not filled:
+            marker.write_text("Lazy Gallery made this folder and deletes old files in it.\n", encoding="utf-8")
+    except OSError as error:
+        raise ConfigError(f"The folder {folder} cannot be used: {error.strerror}.") from error
+    if filled:
+        raise ConfigError(
+            f"The folder {folder} has files that Lazy Gallery did not make, so nothing was changed in it. "
+            "Move the files away, or link to a new or empty folder."
+        )
 
 
 @dataclass(frozen=True)

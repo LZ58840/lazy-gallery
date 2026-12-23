@@ -15,6 +15,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+from lazy_gallery.config import claim_folder
 from lazy_gallery.db import Database
 
 ITEMS = 100_000
@@ -115,7 +116,8 @@ def fill(connection, rng: random.Random) -> None:
 
 def make_thumbs(home: Path, rng: random.Random) -> None:
     pictures = home / "thumbs" / "pictures"
-    pictures.mkdir(parents=True)
+    claim_folder(home / "thumbs")
+    pictures.mkdir()
     for number in range(PICTURES):
         image = Image.new("RGB", (400, 300) if number % 2 else (300, 400), "gray")
         color = tuple(rng.randrange(256) for _ in range(3))

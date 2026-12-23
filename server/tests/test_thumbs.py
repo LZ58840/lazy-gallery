@@ -108,7 +108,7 @@ def test_new_revision_deletes_the_old_thumb(run_kind, add_item, config, db):
     assert not thumb_path(config, item, 1).exists()
     assert thumb_path(config, item, 2).exists()
     delete_thumbs(config, item)
-    assert [path.name for path in config.thumbs.rglob("*.*")] == [neighbor.name]
+    assert [path.name for path in config.thumbs.rglob("*.webp")] == [neighbor.name]
 
 
 @pytest.mark.parametrize("name", ["photo.heic", "photo.tiff"])
@@ -244,4 +244,4 @@ def test_display_copy_obeys_the_cache_limit(run_kind, add_item, config, db):
     with db.read() as connection:
         assert display_copy(connection, config, first) is None
         assert display_copy(connection, config, second)[1].exists()
-    assert len(list(config.cache.iterdir())) == 1
+    assert len(list(config.cache.glob("entry-*"))) == 1

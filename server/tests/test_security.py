@@ -1,6 +1,7 @@
 import contextlib
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -17,7 +18,7 @@ from starlette.testclient import TestClient
 
 from lazy_gallery import __main__ as main_module
 from lazy_gallery.app import create_app
-from lazy_gallery.config import Config
+from lazy_gallery.config import MARKER, Config, ConfigError
 from lazy_gallery.errors import ApiError
 from lazy_gallery.library.source import (
     OutsideSource,
@@ -218,7 +219,7 @@ def test_get_without_session_starts_nothing(app, client, add_item, tmp_path):
     with app.state.db.read() as connection:
         assert connection.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
         assert connection.execute("SELECT count(*) FROM cache_entries").fetchone()[0] == 0
-    assert not list(app.state.config.cache.iterdir())
+    assert not list(app.state.config.cache.glob("entry-*"))
 
 
 def test_no_cross_origin_permission(client):
@@ -543,3 +544,65 @@ def test_no_home_no_start(monkeypatch):
         monkeypatch.setattr("sys.argv", ["lazy_gallery", *arguments])
         with pytest.raises(SystemExit, match="There is no default"):
             main_module.main()
+
+
+# Folders that the app deletes in
+
+
+@pytest.mark.parametrize("own", ["cache", "thumbs", "backups"])
+@pytest.mark.parametrize("linked", [True, False])
+def test_start_refuses_a_folder_with_other_files(config, tmp_path, own, linked):
+    folder = tmp_path / "disk" if linked else config.home / own
+    for name in ("2023/5-1.webp", "entry-7/photo.jpg", "gallery-2020-01-01.db"):
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text("mine")
+    if linked:
+        (config.home / own).symlink_to(folder)
+    before = sorted(folder.rglob("*"))
+    with pytest.raises(ConfigError, match="did not make"):
+        create_app(config)
+    assert sorted(folder.rglob("*")) == before
+
+
+def test_own_folder_can_be_a_link_to_an_empty_folder(config, tmp_path):
+    (tmp_path / "disk").mkdir()
+    config.cache.symlink_to(tmp_path / "disk")
+    for _ in range(2):  # the second start finds the marker
+        app = create_app(config)
+        (config.cache / "entry-7").mkdir(exist_ok=True)
+        app.state.db.close()
+    assert (tmp_path / "disk" / MARKER).is_file()
+
+
+def test_link_to_a_disk_that_is_not_connected(config, tmp_path):
+    config.cache.symlink_to(tmp_path / "disk")
+    with pytest.raises(ConfigError, match="cannot be used"):
+        create_app(config)
+
+
+def test_start_refuses_a_cache_inside_a_source_folder(app, library, config, tmp_path):
+    folder = library.add("a")
+    shutil.rmtree(config.cache)
+    (library.root / "a/new").mkdir()
+    config.cache.symlink_to(library.root / "a/new")
+    library.scan()
+    [(state, detail)] = library.rows("SELECT state, state_detail FROM folders WHERE id = ?", folder)
+    assert (state, "app data" in detail) == ("unavailable", True)
+    with pytest.raises(ConfigError, match="source folder"):
+        create_app(config)
+    assert not list((library.root / "a/new").iterdir())
+
+
+def test_source_folder_that_became_a_link_is_not_read(library, tmp_path):
+    library.add("a")
+    library.write("a/x.jpg", "x")
+    library.scan()
+    library.move("a", "real")
+    (library.root / "a").symlink_to(library.root / "real")
+    for read in (open_source, ffmpeg_input):
+        with pytest.raises(OSError, match="outside"):
+            read(str(library.root / "a"), "x.jpg")
+    library.scan()
+    assert library.rows("SELECT state, state_detail FROM folders") == [
+        ("unavailable", "This folder was replaced by a link to another folder.")
+    ]

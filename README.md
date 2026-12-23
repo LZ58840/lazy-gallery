@@ -18,7 +18,8 @@ heph run //:serve -- --home ~/.local/share/lazy-gallery
 
 The option `--home` names the *app home*, the folder for the database, thumbnails, converted videos
 and backups. It must be on a local disk. There is no default. Run only one server for each app home.
-The server creates or updates the database when it starts.
+The server creates or updates the database when it starts. To keep converted videos on a bigger disk,
+replace the folder `cache` in the app home with a link to a new or empty folder there.
 
 Open `http://<name or address of the machine>:8420` on any device in your network. Ctrl-C stops the
 server.

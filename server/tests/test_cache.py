@@ -5,6 +5,7 @@ import shutil
 
 import pytest
 
+from lazy_gallery.config import MARKER
 from lazy_gallery.errors import ApiError
 from lazy_gallery.media import cache
 from lazy_gallery.media.cache import MIN_FREE, Cache, entry_folder
@@ -29,7 +30,7 @@ class Small:
         return self.disk - self.on_disk()
 
     def on_disk(self):
-        return sum(file.stat().st_size for file in self.config.cache.rglob("*") if file.is_file())
+        return sum(file.stat().st_size for file in self.config.cache.glob("entry-*/**/*") if file.is_file())
 
     def item(self):
         with self.db.write() as connection:
@@ -300,8 +301,9 @@ def test_restart(small):
     run = entry_folder(small.config, transcode.entry_id) / "run-7"
     run.mkdir()
     (run / "9.ts.tmp").write_bytes(b"partial")
-    (small.config.cache / "999").mkdir()
-    (small.config.cache / "notes").mkdir()
+    (small.config.cache / "entry-999").mkdir()
+    for name in ("2023", "entry-x", "notes"):
+        (small.config.cache / name).mkdir()
     with small.db.write() as connection:
         connection.execute("UPDATE cache_entries SET bytes = 0 WHERE id = ?", (transcode.entry_id,))
     for _ in range(2):
@@ -311,8 +313,11 @@ def test_restart(small):
         assert set(small.rows()) == {done, transcode.entry_id}
         assert small.in_use() == 5
     assert {path.name for path in small.config.cache.iterdir()} == {
-        str(done),
-        str(transcode.entry_id),
+        f"entry-{done}",
+        f"entry-{transcode.entry_id}",
+        "2023",
+        "entry-x",
         "notes",
+        MARKER,
     }
     assert not run.exists()

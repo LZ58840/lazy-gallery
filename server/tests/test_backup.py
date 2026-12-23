@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from lazy_gallery.config import MARKER, claim_folder
 from lazy_gallery.db import BACKUPS_KEPT, Database, make_backup
 
 README = Path(__file__).parents[2] / "README.md"
@@ -57,12 +58,12 @@ def test_restore_backup(config):
 
 
 def test_newest_copies_are_kept(db, config):
-    config.backups.mkdir()
+    claim_folder(config.backups)
     (config.backups / "backup.partial").write_text("left by a crash")
     for number in range(BACKUPS_KEPT + 3):
         make_backup(db, config.backups, DAY + datetime.timedelta(days=number))
     make_backup(db, config.backups, DAY + datetime.timedelta(days=number))
-    files = sorted(file.name for file in config.backups.iterdir())
+    files = sorted(file.name for file in config.backups.iterdir() if file.name != MARKER)
     assert files == [f"gallery-2026-05-{day:02}.db" for day in range(4, 11)]
 
 

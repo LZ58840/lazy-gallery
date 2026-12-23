@@ -25,6 +25,8 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from .config import claim_folder
+
 BATCH = 500
 BACKUPS_KEPT = 7
 SCHEMA = Path(__file__).parent / "schema"
@@ -147,7 +149,7 @@ def backup_path(folder: Path, day: datetime.date) -> Path:
 
 def make_backup(db: Database, folder: Path, day: datetime.date) -> None:
     """Copies the database while it is in use, and keeps the newest copies. One copy for each day."""
-    folder.mkdir(exist_ok=True)
+    claim_folder(folder)
     partial = folder / "backup.partial"
     partial.unlink(missing_ok=True)
     copy = sqlite3.connect(partial, isolation_level=None)
