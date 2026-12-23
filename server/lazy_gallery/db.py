@@ -15,7 +15,9 @@ Run as a program, this module only updates the database: python -m lazy_gallery.
 """
 
 import datetime
+import logging
 import os
+import secrets
 import sqlite3
 import sys
 import threading
@@ -26,6 +28,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .config import claim_folder
+
+log = logging.getLogger(__name__)
 
 BATCH = 500
 BACKUPS_KEPT = 7
@@ -66,10 +70,14 @@ class Database:
         self._after_commit: list[Callable[[], None]] = []
         # Rises when a page can show something new. It starts at the clock, so it also rises over a restart.
         self.change = time.time_ns() // 1_000_000
+        self.saved_change: int | None = None  # the value of `change` in the last backup
         self._readers_lock = threading.Lock()  # not _lock, so that a read never waits for a writer
         self._readers: weakref.WeakSet[_Connection] = weakref.WeakSet()
         self._local = threading.local()
         self._migrate()
+        # A random number names this library, so that a new one does not replace the backup of an old one.
+        if not self._writer.sql.execute("PRAGMA application_id").fetchone()[0]:
+            self._writer.sql.execute(f"PRAGMA application_id = {secrets.randbelow(2**31 - 1) + 1}")
 
     def close(self) -> None:
         with self._lock, self._readers_lock:
@@ -148,9 +156,34 @@ def backup_path(folder: Path, day: datetime.date) -> Path:
     return folder / f"gallery-{day.isoformat()}.db"
 
 
+def _library_number(path: Path) -> bytes:
+    """The application_id of a database, which is at this place in every SQLite file."""
+    with path.open("rb") as file:
+        file.seek(68)
+        return file.read(4)
+
+
+def needs_backup(db: Database, folder: Path, day: datetime.date) -> bool:
+    """False if the copy of this day is up to date, or if there is nothing to save.
+
+    A new, empty library makes no copies, so it does not push out the copies of the library before it.
+    """
+    if db.saved_change == db.change and backup_path(folder, day).exists():
+        return False
+    with db.read() as connection:
+        return any(
+            connection.execute(f"SELECT 1 FROM {rows} LIMIT 1").fetchone()
+            for rows in ("tags", "albums", "folders WHERE active = 1")
+        )
+
+
 def make_backup(db: Database, folder: Path, day: datetime.date) -> None:
-    """Copies the database while it is in use, and keeps the newest copies. One copy for each day."""
+    """Copies the database while it is in use, and keeps the newest copies.
+
+    There is one copy for each day. A later one of the same library replaces it.
+    """
     claim_folder(folder)
+    change = db.change  # before the copy, so that a change during the copy is saved later
     partial = folder / "backup.partial"
     partial.unlink(missing_ok=True)
     copy = sqlite3.connect(partial, isolation_level=None)
@@ -161,9 +194,15 @@ def make_backup(db: Database, folder: Path, day: datetime.date) -> None:
         copy.execute("DELETE FROM cache_entries")
     finally:
         copy.close()
-    os.replace(partial, backup_path(folder, day))
-    for old in sorted(folder.glob("gallery-*.db"))[:-BACKUPS_KEPT]:
-        old.unlink()
+    target = backup_path(folder, day)
+    if target.exists() and _library_number(target) != _library_number(partial):
+        log.warning("%s is from another library, so it was kept. The next backup is tomorrow.", target)
+        partial.unlink()
+    else:
+        os.replace(partial, target)
+        for old in sorted(folder.glob("gallery-*.db"))[:-BACKUPS_KEPT]:
+            old.unlink()
+    db.saved_change = change
 
 
 if __name__ == "__main__":

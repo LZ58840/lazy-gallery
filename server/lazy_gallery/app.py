@@ -9,6 +9,7 @@ Job handlers are registered in create_app(). A route reports an error with ApiEr
 
 import datetime
 import importlib
+import logging
 import pkgutil
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -22,7 +23,7 @@ from starlette.types import Scope
 
 from . import routes
 from .config import Config, ConfigError, claim_folder
-from .db import Database, make_backup
+from .db import Database, make_backup, needs_backup
 from .errors import add_error_handlers
 from .jobs import Jobs
 from .library.folders import check_own_folders
@@ -33,6 +34,8 @@ from .media.playback import Playback
 from .media.thumbs import make_display, make_thumb
 from .schedule import Schedule
 from .security import HEADERS, Security
+
+log = logging.getLogger(__name__)
 
 
 class Page(StaticFiles):
@@ -88,6 +91,11 @@ def create_app(config: Config, dist: Path | None = None) -> FastAPI:
         schedule.stop()
         playback.stop()
         jobs.stop()
+        try:
+            if needs_backup(db, config.backups, datetime.date.today()):
+                make_backup(db, config.backups, datetime.date.today())
+        except Exception:
+            log.exception("The last changes are not in a backup.")
         db.close()
 
     # The generated documentation pages load scripts from another website.

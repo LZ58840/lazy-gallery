@@ -83,7 +83,7 @@ CACHE = [
 #   deps, tools  other targets
 TESTS = {
     "test_albums": {"srcs": SERVER},
-    "test_backup": {"srcs": DB + ["README.md"]},
+    "test_backup": {"srcs": SERVER + ["README.md"]},
     "test_build_rules": {"srcs": ["scripts/check_build_rules.py"]},
     "test_cache": {"srcs": DB + CACHE + ["server/lazy_gallery/media/__init__.py"]},
     "test_db": {"srcs": DB + ["config.example.toml"]},

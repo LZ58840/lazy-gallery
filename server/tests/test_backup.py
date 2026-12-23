@@ -4,9 +4,11 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from starlette.testclient import TestClient
 
+from lazy_gallery.app import create_app
 from lazy_gallery.config import MARKER, claim_folder
-from lazy_gallery.db import BACKUPS_KEPT, Database, make_backup
+from lazy_gallery.db import BACKUPS_KEPT, Database, make_backup, needs_backup
 
 README = Path(__file__).parents[2] / "README.md"
 DAY = datetime.date(2026, 5, 1)
@@ -24,6 +26,7 @@ def add(db, name):
     with db.write() as connection:
         connection.execute("INSERT INTO tags(name, name_key) VALUES (?, ?)", (name, name))
         connection.execute("INSERT INTO albums(name, kind, created_at) VALUES (?, 'manual', '')", (name,))
+        db.content_changed()
 
 
 def test_restore_backup(config):
@@ -74,6 +77,45 @@ def test_failed_backup_keeps_the_earlier_copy(db, config, monkeypatch):
     with pytest.raises(ZeroDivisionError):
         make_backup(db, config.backups, DAY)
     assert (config.backups / f"gallery-{DAY}.db").read_bytes() == before
+
+
+def test_new_database_does_not_replace_the_copy_of_the_old_one(db, config):
+    """The database was lost, and the user starts again with a new one on the same day."""
+    add(db, "old")
+    make_backup(db, config.backups, DAY)
+    new = Database(config.home / "new.db")
+    add(new, "new")
+    make_backup(new, config.backups, DAY)
+    assert not needs_backup(new, config.backups, DAY)
+    make_backup(new, config.backups, DAY + datetime.timedelta(days=1))
+    new.close()
+    for day, expected in ((DAY, "old"), (DAY + datetime.timedelta(days=1), "new")):
+        copy = Database(config.backups / f"gallery-{day}.db")
+        assert names(copy) == [[expected], [expected]]
+        copy.close()
+
+
+def test_changes_are_saved_when_the_server_stops(config):
+    for tags in ([], ["a"], ["a", "b"]):
+        app = create_app(config)
+        with TestClient(app):
+            for tag in tags[-1:]:
+                add(app.state.db, tag)
+        copies = list(config.backups.glob("*.db"))
+        assert len(copies) == bool(tags)
+        for path in copies:
+            copy = Database(path)
+            assert names(copy) == [tags, tags]
+            copy.close()
+
+
+def test_server_stops_when_the_last_backup_fails(config, caplog):
+    app = create_app(config)
+    with TestClient(app):
+        (config.backups / MARKER).unlink()
+        (config.backups / "photo.jpg").touch()
+        add(app.state.db, "a")
+    assert "did not make" in caplog.text
 
 
 def test_copy_does_not_name_cache_files(db, config):

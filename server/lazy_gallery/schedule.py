@@ -1,11 +1,14 @@
-"""Adds the scan at the start, at each interval and after an unsettled file, and one backup each day."""
+"""Adds the scan at the start, at each interval and after an unsettled file, and the backups.
+
+A backup is made when there are changes, at most once in an hour, and at least once each day.
+"""
 
 import datetime
 import logging
 import threading
 
 from .config import Config
-from .db import Database, backup_path
+from .db import Database, needs_backup
 from .jobs import Jobs
 
 log = logging.getLogger(__name__)
@@ -21,7 +24,7 @@ class Schedule:
         self._backups = config.backups
         self._scan_interval = datetime.timedelta(minutes=config.scan_interval_minutes)
         self._last_scan: datetime.datetime | None = None
-        self._last_backup_check: datetime.datetime | None = None
+        self._last_backup: datetime.datetime | None = None
         self._follow_up_at: datetime.datetime | None = None
         self._stopping = threading.Event()
         self._wake = threading.Event()
@@ -50,12 +53,11 @@ class Schedule:
             with self._db.write() as connection:
                 self._jobs.enqueue(connection, "scan", "scan")
             self._last_scan = now
-        # A backup that fails is tried again after an hour.
-        if _due(self._last_backup_check, HOUR, now):
-            if not backup_path(self._backups, now.date()).exists():
-                with self._db.write() as connection:
-                    self._jobs.enqueue(connection, "backup", "backup")
-            self._last_backup_check = now
+        # The hour also counts after a failure.
+        if _due(self._last_backup, HOUR, now) and needs_backup(self._db, self._backups, now.date()):
+            with self._db.write() as connection:
+                self._jobs.enqueue(connection, "backup", "backup")
+            self._last_backup = now
 
     def _work(self) -> None:
         # The wall clock also counts the time that the machine was asleep.
