@@ -6,6 +6,16 @@ run all of them for one answer in one read transaction.
 
 A `Cursor` is a place in a sort order. It stays valid when its item leaves the view or is deleted.
 Callers look up old item ids in `item_redirects` first.
+
+A folder, a tag or an album is a set of items, and SQL can test it in two ways:
+
+  probe  looks up each item. Fast while the view needs only few items, slow for the whole library.
+  list   reads the whole set once. The time does not depend on what matches: a set of 100,000 files
+         takes tens of milliseconds.
+
+If one set has at most FEW rows, the view reads it as a list and probes the others for its items only.
+Otherwise a page first walks at most WALK items in view order with probes. That finds enough unless
+matches are rare. Then, and for counts, all sets are lists. So the whole library is never probed.
 """
 
 import re
@@ -19,6 +29,8 @@ from typing import Self
 from urllib.parse import parse_qsl, quote, urlencode
 
 MAX_DEPTH = 10  # saved queries inside saved queries
+WALK = 5000  # items
+FEW = 5000  # rows
 MAX_TAGS = 50  # for each of tag, any and not; SQLite limits the depth of an expression
 SORT_COLUMNS = {"date": "taken_at", "name": "name_sort"}
 # Keys of the API and of /play. They are not part of a filter, and not an error either.
@@ -77,10 +89,12 @@ class Cursor:
 
 @dataclass(frozen=True, slots=True)
 class View:
-    """A compiled filter."""
+    """A compiled filter. All SQL reads one index with every column that it needs from items."""
 
-    where: str
-    params: tuple[str | int, ...]
+    plain: Statement  # conditions on the columns of items
+    lists: Statement  # the sets, good for the whole view; starts with " AND " or is empty
+    probes: Statement  # the sets, good for the next items in view order
+    few: bool  # one set is small, so a walk would seldom find a page
     sort: str
     descending: bool
     missing: bool
@@ -88,31 +102,93 @@ class View:
     unknown_album: int | None
 
     def select(
-        self, limit: int, start: Cursor | None = None, *, back: bool = False, inclusive: bool = False
+        self,
+        limit: int,
+        start: Cursor | None = None,
+        *,
+        back: bool = False,
+        end: Cursor | None = None,
+        probe: bool = False,
     ) -> Statement:
-        """Sort values and ids from `start` on. With `back`, in reverse order."""
-        column = SORT_COLUMNS[self.sort]
-        where, params = self._from(start, back, inclusive)
-        direction = "DESC" if self.descending != back else "ASC"
+        """Sort values and ids after `start`, up to and with `end`. With `back`, in reverse order."""
+        where, params = self._where(self.probes if probe else self.lists)
+        for place, direction, inclusive in ((start, back, False), (end, not back, True)):
+            if place:
+                where += f" AND {self._after(self._column, direction, inclusive)}"
+                params += self._values(place)
         return (
-            f"SELECT i.{column}, i.id FROM items i WHERE {where} "
-            f"ORDER BY i.{column} {direction}, i.id {direction} LIMIT ?",
+            f"SELECT {self._column}, i.id {self._items} WHERE {where} "
+            f"{self._order(self._column, back)} LIMIT ?",
             (*params, limit),
         )
 
-    def count(self, before: Cursor | None = None) -> Statement:
-        """The number of items, or of the items before a place."""
-        where, params = self._from(before, back=True, inclusive=False)
-        return f"SELECT count(*) FROM items i WHERE {where}", params
+    def step(self, count: int, start: Cursor | None, back: bool) -> Statement:
+        """The place that is `count` items after `start`, without a look at the sets."""
+        where, params = self.plain
+        if start:
+            where += f" AND {self._after(self._column, back)}"
+            params += self._values(start)
+        return (
+            f"SELECT {self._column}, i.id {self._items} WHERE {where} {self._order(self._column, back)} "
+            "LIMIT 1 OFFSET ?",
+            (*params, count),
+        )
 
-    def _from(self, start: Cursor | None, back: bool, inclusive: bool) -> Statement:
-        if start is None:
-            return self.where, self.params
-        if start.sort != self.sort:
-            raise InvalidCursor(f"the cursor is for sort={start.sort}, the view has sort={self.sort}")
+    def count(self) -> Statement:
+        where, params = self._where(self.lists)
+        return f"SELECT count(*) {self._items} WHERE {where}", params
+
+    def measure(self, item: Cursor) -> Statement:
+        """The number of items, the number before `item`, and whether `item` is in the view."""
+        where, params = self._where(self.lists)
+        before = self._after(self._column, back=True)
+        return (
+            f"SELECT count(*), coalesce(sum({before}), 0), coalesce(max(i.id = ?), 0) "
+            f"{self._items} WHERE {where}",
+            (*self._values(item), item.id, *params),
+        )
+
+    def around(self, item: Cursor, start: Cursor, before: int, after: int) -> Statement:
+        """The numbers of `measure`, and the items next to `start`, the nearest first.
+
+        Rows of kind, sort value and number. It builds the whole view, so it is good for few matches.
+        """
+        where, params = self._where(self.lists)
+        sql = f"""WITH found(value, id) AS MATERIALIZED (
+              SELECT {self._column}, i.id {self._items} WHERE {where})
+            SELECT 'total', '', count(*) FROM found
+            UNION ALL SELECT 'index', '', count(*) FROM found WHERE {self._after("value", back=True)}
+            UNION ALL SELECT 'in_view', '', count(*) FROM found WHERE id = ?
+            UNION ALL SELECT * FROM (SELECT 'before', value, id FROM found
+              WHERE {self._after("value", back=True)} {self._order("value", back=True)} LIMIT ?)
+            UNION ALL SELECT * FROM (SELECT 'after', value, id FROM found
+              WHERE {self._after("value")} {self._order("value")} LIMIT ?)"""
+        place = self._values(start)
+        return sql, (*params, *self._values(item), item.id, *place, before, *place, after)
+
+    @property
+    def _column(self) -> str:
+        return f"i.{SORT_COLUMNS[self.sort]}"
+
+    @property
+    def _items(self) -> str:
+        return f"FROM items i INDEXED BY items_by_{self.sort}"
+
+    def _where(self, sets: Statement) -> Statement:
+        return self.plain[0] + sets[0], self.plain[1] + sets[1]
+
+    def _values(self, place: Cursor) -> tuple[str, int]:
+        if place.sort != self.sort:
+            raise InvalidCursor(f"the cursor is for sort={place.sort}, the view has sort={self.sort}")
+        return place.value, place.id
+
+    def _after(self, column: str, back: bool = False, inclusive: bool = False) -> str:
         operator = ("<" if self.descending != back else ">") + ("=" if inclusive else "")
-        where = f"{self.where} AND (i.{SORT_COLUMNS[self.sort]}, i.id) {operator} (?, ?)"
-        return where, (*self.params, start.value, start.id)
+        return f"({column}, {'i.id' if column == self._column else 'id'}) {operator} (?, ?)"
+
+    def _order(self, column: str, back: bool = False) -> str:
+        direction = "DESC" if self.descending != back else "ASC"
+        return f"ORDER BY {column} {direction}, {'i.id' if column == self._column else 'id'} {direction}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,8 +202,11 @@ class Page:
 class Neighbors:
     """The places of the previous and the next item. `Cursor.id` is the item."""
 
+    position: Cursor  # where the search started
     previous: Cursor | None
     next: Cursor | None
+    index: int | None  # the number of items before the item, or None if it is not in the view
+    total: int
 
 
 def name_key(name: str) -> str:
@@ -276,20 +355,24 @@ def compile_filter(filter: Filter, conn: Connection | None = None) -> View:
         if sort:
             break
 
-    terms = ["i.missing_since IS NOT NULL" if missing else "i.missing_since IS NULL"]
-    params: list[str | int] = []
+    plain: list[Statement] = [(f"i.missing_since IS {'NOT ' if missing else ''}NULL", ())]
+    sets: list[_Set] = []
     for part in filters:
-        for term, values in _terms(part, missing):
-            terms.append(term)
-            params += values
+        plain += _plain_terms(part)
+        sets += _sets(part, missing)
     if manual_album is not None:
-        terms.append("i.id IN (SELECT item_id FROM album_items WHERE album_id = ?)")
-        params.append(manual_album)
+        sets.append(_Set("album_items", "album_id = ?", (manual_album,)))
     if unknown_album is not None:
-        terms.append("0")
+        plain.append(("0", ()))
+    small = next((part for part in sets if conn and _is_small(conn, part)), None)
+    params = tuple(value for part in sets for value in part.params)
+    probes = [part.probe for part in sets]
+    lists = [part.probe if small and part != small else part.list for part in sets]
     return View(
-        where=" AND ".join(terms),
-        params=tuple(params),
+        plain=(" AND ".join(sql for sql, _ in plain), tuple(value for part in plain for value in part[1])),
+        lists=("".join(f" AND {term}" for term in lists), params),
+        probes=("".join(f" AND {term}" for term in probes), params),
+        few=small is not None,
         sort=sort or "date",
         descending=order != "asc",
         missing=missing,
@@ -298,38 +381,65 @@ def compile_filter(filter: Filter, conn: Connection | None = None) -> View:
     )
 
 
-def _terms(filter: Filter, missing: bool) -> list[Statement]:
-    """The conditions of one filter, without its album.
+@dataclass(frozen=True, slots=True)
+class _Set:
+    """The items with a row in a table that has the column item_id."""
 
-    They use IN (SELECT ...), which SQLite runs once. With EXISTS it searches again for each item:
-    never fast enough for a folder, and up to 20 times slower for a rare tag.
-    """
+    table: str
+    where: str
+    params: tuple[str | int, ...]
+    negated: bool = False
+
+    @property
+    def list(self) -> str:
+        return f"i.id {self._not}IN (SELECT item_id FROM {self.table} WHERE {self.where})"
+
+    @property
+    def probe(self) -> str:
+        # SQLite would choose the index of the folder, and search the whole folder for each item.
+        index = " INDEXED BY files_by_item" if self.table == "files" else ""
+        return f"{self._not}EXISTS (SELECT 1 FROM {self.table}{index} WHERE item_id = i.id AND {self.where})"
+
+    @property
+    def _not(self) -> str:
+        return "NOT " if self.negated else ""
+
+
+def _is_small(conn: Connection, part: _Set) -> bool:
+    if part.negated:
+        return False
+    sql = f"SELECT count(*) FROM (SELECT 1 FROM {part.table} WHERE {part.where} LIMIT ?)"
+    return conn.execute(sql, (*part.params, FEW + 1)).fetchone()[0] <= FEW
+
+
+def _plain_terms(filter: Filter) -> list[Statement]:
     terms: list[Statement] = []
     if filter.type:
         terms.append(("i.media_type = ?", (filter.type,)))
-    if filter.folder:
-        files, params = _files_in(filter.folder, missing)
-        terms.append((f"i.id IN (SELECT item_id {files})", params))
     if filter.first_day:
         terms.append(("i.taken_at >= ?", (filter.first_day,)))
     if filter.last_day:
         # Above every time of that day, and below the next day.
         terms.append(("i.taken_at < ?", (filter.last_day + "\x7f",)))
-    terms += [_tagged("IN", (tag,)) for tag in filter.tags]
-    if filter.any_tags:
-        terms.append(_tagged("IN", filter.any_tags))
-    if filter.not_tags:
-        terms.append(_tagged("NOT IN", filter.not_tags))
     return terms
 
 
-def _tagged(operator: str, names: tuple[str, ...]) -> Statement:
+def _sets(filter: Filter, missing: bool) -> list[_Set]:
+    """The sets of one filter, without its album."""
+    sets = [_tagged((tag,)) for tag in filter.tags]
+    if filter.any_tags:
+        sets.append(_tagged(filter.any_tags))
+    if filter.not_tags:
+        sets.append(_tagged(filter.not_tags, negated=True))
+    if filter.folder:
+        sets.append(_Set("files", *_files_in(filter.folder, missing)))
+    return sets
+
+
+def _tagged(names: tuple[str, ...], negated: bool = False) -> _Set:
     marks = ", ".join("?" * len(names))
-    return (
-        f"i.id {operator} (SELECT item_id FROM item_tags "
-        f"WHERE tag_id IN (SELECT id FROM tags WHERE name_key IN ({marks})))",
-        tuple(name_key(name) for name in names),
-    )
+    where = f"tag_id IN (SELECT id FROM tags WHERE name_key IN ({marks}))"
+    return _Set("item_tags", where, tuple(name_key(name) for name in names), negated)
 
 
 def _folder_ids(missing: bool) -> str:
@@ -340,7 +450,7 @@ def _folder_ids(missing: bool) -> str:
 def _files_in(folder: str, missing: bool) -> Statement:
     name, _, path = folder.partition("/")
     # `present` is not a parameter, because its two indexes are partial.
-    sql = f"FROM files WHERE present = {0 if missing else 1} AND folder_id IN ({_folder_ids(missing)})"
+    sql = f"present = {0 if missing else 1} AND folder_id IN ({_folder_ids(missing)})"
     if not path:
         return sql, (name_key(name),)
     # "0" is the character after "/".
@@ -352,7 +462,8 @@ def notices(conn: Connection, view: View) -> tuple[KeyValue, ...]:
     found: list[KeyValue] = []
     for filter in view.filters:
         if filter.folder:
-            sql, params = _files_in(filter.folder, view.missing)
+            where, params = _files_in(filter.folder, view.missing)
+            sql = f"FROM files WHERE {where}"
             if "/" not in filter.folder:  # an empty source folder is not a mistake
                 sql = f"FROM ({_folder_ids(view.missing)})"
             if not _exists(conn, sql, params):
@@ -376,7 +487,9 @@ def count(conn: Connection, view: View) -> int:
 
 def page(conn: Connection, view: View, limit: int, cursor: Cursor | None = None) -> Page:
     back = cursor is not None and cursor.back
-    rows = conn.execute(*view.select(limit + 1, cursor, back=back)).fetchall()
+    rows = _walk(conn, view, limit + 1, cursor, back)
+    if rows is None:
+        rows = conn.execute(*view.select(limit + 1, cursor, back=back)).fetchall()
     more = len(rows) > limit
     rows = rows[:limit]
     if back:
@@ -384,7 +497,22 @@ def page(conn: Connection, view: View, limit: int, cursor: Cursor | None = None)
     return _page(view, rows, has_previous=cursor is not None, has_next=more)
 
 
-def _page(view: View, rows: list[tuple[str, int]], *, has_previous: bool, has_next: bool) -> Page:
+type _Rows = list[tuple[str, int]]  # sort values and ids
+
+
+def _walk(conn: Connection, view: View, limit: int, start: Cursor | None, back: bool) -> _Rows | None:
+    """The items next to `start`, or None if a short walk does not find enough of them."""
+    if view.few or view.missing:  # missing items have no index in view order
+        return None
+    if not view.probes[0]:
+        return conn.execute(*view.select(limit, start, back=back)).fetchall()
+    end = conn.execute(*view.step(WALK, start, back)).fetchone()
+    place = Cursor(view.sort, *end) if end else None
+    rows = conn.execute(*view.select(limit, start, back=back, end=place, probe=True)).fetchall()
+    return rows if len(rows) == limit or end is None else None
+
+
+def _page(view: View, rows: _Rows, *, has_previous: bool, has_next: bool) -> Page:
     return Page(
         ids=tuple(id for _, id in rows),
         previous=Cursor(view.sort, *rows[0], back=True) if rows and has_previous else None,
@@ -397,29 +525,57 @@ def page_around(conn: Connection, view: View, item_id: int, limit: int) -> tuple
 
     An item outside the view gives the page at the place where it would be. None: no such item.
     """
-    start = _place(conn, view, item_id)
-    if start is None:
+    place = _place(conn, view, item_id)
+    if place is None:
         return None
     half = limit // 2
-    before = conn.execute(*view.select(half + 1, start, back=True)).fetchall()
-    after = conn.execute(*view.select(limit - half + 1, start, inclusive=True)).fetchall()
+    found = _around(conn, view, place, place, half + 1, limit - half + 1)
+    before = found.before
+    after = [(place.value, place.id)] * found.in_view + found.after
     rows = before[:half][::-1] + after[: limit - half]
     around = _page(view, rows, has_previous=len(before) > half, has_next=len(after) > limit - half)
-    return around, conn.execute(*view.count(before=start)).fetchone()[0]
+    return around, found.index
 
 
 def neighbors(conn: Connection, view: View, item_id: int, position: Cursor | None = None) -> Neighbors | None:
     """The items around `position`, or else around the item's own place. None: no such item."""
-    start = position or _place(conn, view, item_id)
-    if start is None:
+    place = _place(conn, view, item_id)
+    if place is None:
         return None
+    start = position or place
+    # After a merge, the item itself can be next to its old position.
+    found = _around(conn, view, place, start, 2, 2)
 
-    def nearest(back: bool) -> Cursor | None:
-        # After a merge, the item itself can be next to its old position.
-        rows = conn.execute(*view.select(2, start, back=back)).fetchall()
+    def nearest(rows: _Rows) -> Cursor | None:
         return next((Cursor(view.sort, value, id) for value, id in rows if id != item_id), None)
 
-    return Neighbors(nearest(back=True), nearest(back=False))
+    return Neighbors(
+        position=start,
+        previous=nearest(found.before),
+        next=nearest(found.after),
+        index=found.index if found.in_view else None,
+        total=found.total,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Around:
+    total: int
+    index: int
+    in_view: int
+    before: _Rows
+    after: _Rows
+
+
+def _around(conn: Connection, view: View, item: Cursor, start: Cursor, before: int, after: int) -> _Around:
+    walked = _walk(conn, view, before, start, True), _walk(conn, view, after, start, False)
+    if walked[0] is not None and walked[1] is not None:
+        return _Around(*conn.execute(*view.measure(item)).fetchone(), *walked)
+    found = defaultdict(list)
+    for kind, value, number in conn.execute(*view.around(item, start, before, after)):
+        found[kind].append((value, number))
+    total, index, in_view = (found[kind][0][1] for kind in ("total", "index", "in_view"))
+    return _Around(total, index, in_view, found["before"], found["after"])
 
 
 def _place(conn: Connection, view: View, item_id: int) -> Cursor | None:

@@ -76,8 +76,20 @@ class Library:
         return compile_filter(parse(querystring).filter, self.conn)
 
     def ids(self, querystring):
-        """All items in view order. The count must agree."""
+        """All items in view order. Both forms of the SQL and the count must agree."""
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(query, "FEW", -1)
+            all_lists = self.view(querystring)
         view = self.view(querystring)
+        lists, probes, mixed = (
+            [row[1] for row in self.conn.execute(*statement)]
+            for statement in (
+                all_lists.select(10_000),
+                all_lists.select(10_000, probe=True),
+                view.select(10_000),
+            )
+        )
+        assert lists == probes == mixed, querystring
         page = query.page(self.conn, view, 10_000)
         assert query.count(self.conn, view) == len(page.ids)
         assert page.previous is page.next is None
@@ -85,6 +97,13 @@ class Library:
 
     def notices(self, querystring):
         return query.notices(self.conn, self.view(querystring))
+
+
+@pytest.fixture(params=[(5000, 5000), (0, -1), (3, -1), (40, -1)], ids="walk{0[0]}-few{0[1]}".format)
+def walk(request, monkeypatch):
+    """Low limits, so that each form of the SQL is used. A set can never have -1 rows."""
+    monkeypatch.setattr(query, "WALK", request.param[0])
+    monkeypatch.setattr(query, "FEW", request.param[1])
 
 
 @pytest.fixture
@@ -477,9 +496,18 @@ def test_rename_folder():
 
 
 @pytest.mark.parametrize(
-    "querystring", ["", "sort=name&order=asc", "tag=anna&sort=name", "missing=1", "tag=unknown"]
+    "querystring",
+    [
+        "",
+        "sort=name&order=asc",
+        "tag=anna&sort=name",
+        "folder=Photos&any=ben&any=anna&not=blurry&order=asc",
+        "folder=Phone/2024&type=video",
+        "missing=1&tag=ben",
+        "tag=unknown",
+    ],
 )
-def test_paging_forward_and_back(library, querystring):
+def test_paging_forward_and_back(library, walk, querystring):
     random_library(library, 2)
     view = library.view(querystring)
     expected = library.ids(querystring)
@@ -508,8 +536,8 @@ def test_insert_and_delete_while_paging(library):
     assert query.page(library.conn, view, 3, page.next).ids == tuple(ids[3:6])
 
 
-@pytest.mark.parametrize("querystring", ["", "sort=name&order=asc&any=ben"])
-def test_page_around(library, querystring):
+@pytest.mark.parametrize("querystring", ["", "sort=name&order=asc&any=ben", "missing=1", "folder=Phone/2024"])
+def test_page_around(library, walk, querystring):
     random_library(library, 3)
     view = library.view(querystring)
     expected = library.ids(querystring)
@@ -528,7 +556,7 @@ def test_page_around(library, querystring):
     assert query.page_around(library.conn, view, 10**9, 11) is None
 
 
-def test_neighbors(library):
+def test_neighbors(library, walk):
     random_library(library, 5)
     querystring = "tag=anna&sort=name"
     view = library.view(querystring)
@@ -536,12 +564,14 @@ def test_neighbors(library):
     for before, item_id, after in zip([None, *expected], expected, [*expected[1:], None], strict=False):
         found = query.neighbors(library.conn, view, item_id)
         assert (found.previous and found.previous.id, found.next and found.next.id) == (before, after)
+        assert (found.index, found.total) == (expected.index(item_id), len(expected))
     assert query.neighbors(library.conn, view, 10**9) is None
 
     # The item leaves the view.
     library.conn.execute("DELETE FROM item_tags WHERE item_id = ?", (expected[5],))
     found = query.neighbors(library.conn, view, expected[5])
     assert (found.previous.id, found.next.id) == (expected[4], expected[6])
+    assert (found.index, found.total) == (None, len(expected) - 1)
 
     # The place of item 10 stays valid when the item is gone, and the survivor is not its own neighbor.
     place = Cursor.decode(query.neighbors(library.conn, view, expected[9]).next.encode())
@@ -552,6 +582,7 @@ def test_neighbors(library):
     library.conn.execute("DELETE FROM items WHERE id = ?", (place.id,))
     found = query.neighbors(library.conn, view, expected[11], place)
     assert (found.previous.id, found.next.id) == (expected[9], expected[12])
+    assert found.index == 10 - 1  # its own place, after items 5 and 10 left
 
 
 @pytest.mark.parametrize(
@@ -598,7 +629,7 @@ def test_values_stay_data(library, attack):
         querystring = query.urlencode({key: value})
         assert library.ids(querystring) == [tagged]
         harmless = "Photos/a" if key == "folder" else "a"
-        assert library.view(querystring).where == library.view(f"{key}={harmless}").where
+        assert library.view(querystring).select(9)[0] == library.view(f"{key}={harmless}").select(9)[0]
     assert library.ids(query.urlencode({"folder": attack})) == []
     for key in ("type", "album", "from", "to", "sort", "order", "missing"):
         assert parse(query.urlencode({key: attack})).ignored == ((key, attack),)
@@ -606,41 +637,81 @@ def test_values_stay_data(library, attack):
     assert len(library.ids("")) == 2
 
 
-def plan(library, querystring, start=None):
-    sql, params = library.view(querystring).select(200, start)
+def plan(library, statement):
+    sql, params = statement
     return [row[3] for row in library.conn.execute(f"EXPLAIN QUERY PLAN {sql}", params)]
 
 
 @pytest.mark.parametrize("sort", ["date", "name"])
 @pytest.mark.parametrize("order", ["asc", "desc"])
-def test_plan_without_filter_needs_no_sort(library, sort, order):
-    column = query.SORT_COLUMNS[sort]
+def test_plan_without_sort(library, sort, order):
+    """A page walks the index in view order, without a sort and without a look at the table."""
     index = f"SEARCH i USING COVERING INDEX items_by_{sort} (missing_since=?"
-    assert plan(library, f"sort={sort}&order={order}") == [f"{index})"]
-    [line] = plan(library, f"sort={sort}&order={order}", Cursor(sort, "m", 5))
-    assert line.startswith(f"{index} AND {column}")
+    place = Cursor(sort, "m", 5)
+    for filters in ("", "&type=photo", "&from=2024-01-01&type=photo&folder=P&tag=x&not=y"):
+        view = library.view(f"sort={sort}&order={order}{filters}")
+        for statement in (view.select(9), view.select(9, place, back=True), view.select(9, place, probe=True),
+                          view.step(9, place, back=False)):  # fmt: skip
+            lines = plan(library, statement)
+            assert lines[0].startswith(index)
+            assert not any("TEMP B-TREE" in line for line in lines)
 
 
 @pytest.mark.parametrize(
-    ("querystring", "search"),
+    ("querystring", "listed", "probed"),
     [
-        ("folder=P", "files USING INDEX files_present_path (folder_id=?)"),
-        ("folder=P/a", "files USING INDEX files_present_path (folder_id=? AND rel_path>? AND rel_path<?)"),
+        ("folder=P", "files USING COVERING INDEX files_present_items (folder_id=?)", "files EXISTS"),
+        (
+            "folder=P/a",
+            "files USING COVERING INDEX files_present_items (folder_id=? AND rel_path>? AND rel_path<?)",
+            "files EXISTS",
+        ),
         (
             "folder=P/a&missing=1",
-            "files USING INDEX files_missing_path (folder_id=? AND rel_path>? AND rel_path<?)",
+            "files USING COVERING INDEX files_missing_path (folder_id=? AND rel_path>? AND rel_path<?)",
+            "files EXISTS",
         ),
-        ("tag=x", "item_tags USING COVERING INDEX item_tags_by_tag (tag_id=?)"),
-        ("any=x&any=y", "item_tags USING COVERING INDEX item_tags_by_tag (tag_id=?)"),
-        ("not=x", "item_tags USING COVERING INDEX item_tags_by_tag (tag_id=?)"),
-        ("album=1", "album_items USING PRIMARY KEY (album_id=?)"),
+        ("tag=x", "item_tags USING COVERING INDEX item_tags_by_tag (tag_id=?)", "item_tags EXISTS"),
+        ("any=x&any=y", "item_tags USING COVERING INDEX item_tags_by_tag (tag_id=?)", "item_tags EXISTS"),
+        ("not=x", "item_tags USING COVERING INDEX item_tags_by_tag (tag_id=?)", "item_tags"),
+        ("album=1", "album_items USING PRIMARY KEY (album_id=?)", "album_items EXISTS"),
     ],
 )
-def test_plan_searches_once(library, querystring, search):
+def test_plan_of_sets(library, monkeypatch, querystring, listed, probed):
+    monkeypatch.setattr(query, "FEW", -1)
     library.album()
-    for start in (None, Cursor("date", "2024", 5)):
-        lines = plan(library, querystring, start)
-        assert f"SEARCH {search}" in lines
-        # The folders of missing items have no index. There are only a few source folders.
-        assert not any("SCAN" in line and line != "SCAN folders" for line in lines)
+    view = library.view(querystring)
+    place = Cursor("date", "2024", 5)
+    for statement in (
+        view.select(9),
+        view.select(9, place),
+        view.measure(place),
+        view.around(place, place, 9, 9),
+    ):
+        lines = plan(library, statement)
+        assert f"SEARCH {listed}" in lines
         assert not any("CORRELATED" in line or "EXISTS" in line for line in lines)
+    lines = plan(library, view.select(9, place, probe=True))
+    index = {
+        "files": "INDEX files_by_item (item_id=?)",
+        "item_tags": "PRIMARY KEY (item_id=? AND tag_id=?)",
+        "album_items": "COVERING INDEX album_items_by_item (item_id=? AND album_id=?)",
+    }[probed.split()[0]]
+    assert f"SEARCH {probed} USING {index}" in lines, lines
+
+
+def test_small_set_is_read_first(library, monkeypatch):
+    """The item with the small tag is found without a list of the large folder."""
+    folder = library.folder("P")
+    items = [library.item(files=[(folder, f"{n}.jpg")]) for n in range(5)]
+    library.tag("x")
+    library.conn.execute("INSERT INTO item_tags(item_id, tag_id, created_at) VALUES(?, 1, '')", (items[2],))
+    monkeypatch.setattr(query, "FEW", 2)
+    view = library.view("folder=P&tag=x&not=y")
+    assert view.few
+    lines = "\n".join(plan(library, view.select(9)))
+    assert "files_present_items" not in lines
+    assert "SEARCH files EXISTS USING INDEX files_by_item (item_id=?)" in lines
+    assert "item_tags_by_tag (tag_id=?)" in lines
+    assert library.ids("folder=P&tag=x&not=y") == [items[2]]
+    assert not library.view("folder=P&not=x").few

@@ -56,12 +56,14 @@ CREATE TABLE scan_issues(
   id INTEGER PRIMARY KEY, folder_id INTEGER REFERENCES folders(id), rel_path TEXT,
   kind TEXT NOT NULL, detail TEXT, first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL) STRICT;
 
--- The two sort orders.
-CREATE INDEX items_by_date ON items(missing_since, taken_at, id);
-CREATE INDEX items_by_name ON items(missing_since, name_sort, id);
+-- The two sort orders. The last columns are for filters, so that a view does not read the table.
+CREATE INDEX items_by_date ON items(missing_since, taken_at, id, media_type);
+CREATE INDEX items_by_name ON items(missing_since, name_sort, id, media_type, taken_at);
 -- Partial, because a missing file can leave its old path to a new file.
 CREATE UNIQUE INDEX files_present_path ON files(folder_id, rel_path) WHERE present = 1;
-CREATE INDEX files_missing_path ON files(folder_id, rel_path) WHERE present = 0;
+-- With item_id, so that a folder filter does not read the table.
+CREATE INDEX files_present_items ON files(folder_id, rel_path, item_id) WHERE present = 1;
+CREATE INDEX files_missing_path ON files(folder_id, rel_path, item_id) WHERE present = 0;
 CREATE INDEX files_by_item ON files(item_id);
 CREATE INDEX files_by_size ON files(size);
 CREATE INDEX item_redirects_by_item ON item_redirects(item_id);

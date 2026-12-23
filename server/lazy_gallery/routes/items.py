@@ -193,31 +193,21 @@ def neighbors(request: Request, item: str, position: str | None = None) -> dict:
     with request.app.state.db.read() as connection:
         item_id = _current(connection, _item_id(item))
         _, view = _view(request, connection)
-        value = connection.execute(
-            f"SELECT {query.SORT_COLUMNS[view.sort]} FROM items WHERE id = ?", (item_id,)
-        ).fetchone()[0]
-        own = query.Cursor(view.sort, value, item_id)
         try:
-            given = _cursor(position)
-            found = query.neighbors(connection, view, item_id, given)
+            found = query.neighbors(connection, view, item_id, _cursor(position))
         except query.InvalidCursor:
             raise ApiError(400, "invalid_cursor", "This position is not valid.") from None
-        in_view = connection.execute(
-            f"SELECT 1 FROM items i WHERE {view.where} AND i.id = ?", (*view.params, item_id)
-        ).fetchone()
-        index = connection.execute(*view.count(before=own)).fetchone()[0] if in_view else None
-        total = query.count(connection, view)
 
     def place(cursor: query.Cursor | None) -> dict | None:
         return {"id": cursor.id, "position": cursor.encode()} if cursor else None
 
     return {
         "id": item_id,
-        "position": (given or own).encode(),
+        "position": found.position.encode(),
         "previous": place(found.previous),
         "next": place(found.next),
-        "index": index,
-        "count": total,
+        "index": found.index,
+        "count": found.total,
     }
 
 
