@@ -11,8 +11,9 @@ import socket
 from collections.abc import Iterable
 
 from starlette.datastructures import Headers, MutableHeaders
-from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from .errors import ApiError
 
 WRITE_HEADER = "X-Lazy-Gallery"
 
@@ -73,6 +74,10 @@ def same_origin(origin: str, host: str) -> bool:
     return (ours[0], ours[1] or default) == (theirs[0], theirs[1] or default)
 
 
+def missing_header() -> ApiError:
+    return ApiError(403, "missing_header", f"This request needs the header {WRITE_HEADER}: 1.")
+
+
 class Security:
     """Plain ASGI, so that streamed responses pass through without a buffer."""
 
@@ -97,36 +102,39 @@ class Security:
             await send(message)
 
         if refused := self.refusal(scope):
-            status, reason = refused
-            await JSONResponse({"detail": reason}, status)(scope, receive, send_with_headers)
+            await refused.response()(scope, receive, send_with_headers)
         else:
             await self.app(scope, receive, send_with_headers)
 
-    def refusal(self, scope: Scope) -> tuple[int, str] | None:
+    def refusal(self, scope: Scope) -> ApiError | None:
         client = scope["client"][0] if scope.get("client") else ""
         if not self.client_allowed(client):
-            return 403, (
+            return ApiError(
+                403,
+                "client_not_allowed",
                 f"The address {client} is not in the home network. "
-                "To allow it, add it to allowed_clients in config.toml and restart the server."
+                "To allow it, add it to allowed_clients in config.toml and restart the server.",
             )
         headers = Headers(scope=scope)
         hosts = headers.getlist("host")
         host = split_host(hosts[0]) if len(hosts) == 1 else None
         if host is None:
-            return 400, "The Host header is missing or not valid."
+            return ApiError(400, "invalid_host", "The Host header is missing or not valid.")
         if not is_address(host[0]) and host[0] not in self.hosts:
-            return 403, (
+            return ApiError(
+                403,
+                "host_not_allowed",
                 f"The host name {host[0]} is not allowed. "
-                "To allow it, add it to allowed_hosts in config.toml and restart the server."
+                "To allow it, add it to allowed_hosts in config.toml and restart the server.",
             )
         if scope["method"] in ("GET", "HEAD"):
             return None
         if headers.getlist(WRITE_HEADER) != ["1"]:
-            return 403, f"A write needs the header {WRITE_HEADER}: 1."
+            return missing_header()
         if any(not same_origin(origin, hosts[0]) for origin in headers.getlist("origin")):
-            return 403, "Another website cannot write here."
+            return ApiError(403, "foreign_origin", "Another website cannot write here.")
         if headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json":
-            return 415, "A write needs Content-Type: application/json."
+            return ApiError(415, "wrong_content_type", "A write needs Content-Type: application/json.")
         return None
 
     def client_allowed(self, client: str) -> bool:

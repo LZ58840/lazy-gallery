@@ -4,7 +4,7 @@
 
 Each module in routes/ has a "router" and is included without a change here. Routes that use the
 database are ordinary functions, not async, so they run in the thread pool.
-Job handlers are registered in create_app().
+Job handlers are registered in create_app(). A route reports an error with ApiError from errors.py.
 """
 
 import datetime
@@ -23,6 +23,7 @@ from starlette.types import Scope
 from . import routes
 from .config import Config
 from .db import Database, make_backup
+from .errors import add_error_handlers
 from .jobs import Jobs
 from .schedule import Schedule
 from .security import Security
@@ -65,6 +66,7 @@ def create_app(config: Config, dist: Path | None = None) -> FastAPI:
 
     # The generated documentation pages load scripts from another website.
     app = FastAPI(lifespan=lifespan, openapi_url=None)
+    add_error_handlers(app)
     app.state.config = config
     app.state.db = db
     app.state.jobs = jobs

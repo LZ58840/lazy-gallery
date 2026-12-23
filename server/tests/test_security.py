@@ -8,12 +8,14 @@ import urllib.request
 import pytest
 import uvicorn
 from fastapi.routing import iter_route_contexts
+from pydantic import BaseModel
 from starlette.responses import StreamingResponse
 from starlette.testclient import TestClient
 
 from lazy_gallery import __main__ as main_module
 from lazy_gallery.app import create_app
 from lazy_gallery.config import Config
+from lazy_gallery.errors import ApiError
 from lazy_gallery.security import HEADERS, Security, same_origin
 
 MACHINE = socket.gethostname()
@@ -69,14 +71,15 @@ def test_two_or_no_host_headers_refused():
     security = Security(None, (), ())
     for hosts in ([], [(b"host", b"localhost")] * 2):
         scope = {"type": "http", "method": "GET", "client": ("127.0.0.1", 1), "headers": hosts}
-        assert security.refusal(scope)[0] == 400
+        assert security.refusal(scope).status == 400
 
 
 def test_public_client_refused(app):
     for client in ("203.0.113.5", "172.32.0.1", "100.128.0.1", "2001:db8::1", "::ffff:203.0.113.5", "", "x"):
         assert status(app, client=client) == 403, client
     message = TestClient(app, base_url="http://localhost", client=("203.0.113.5", 1)).get("/").json()
-    assert "allowed_clients" in message["detail"]
+    assert message["error"]["code"] == "client_not_allowed"
+    assert "allowed_clients" in message["error"]["message"]
 
 
 def test_forwarded_address_is_ignored(app):
@@ -195,6 +198,43 @@ def test_security_headers(app, client):
     policy = HEADERS["Content-Security-Policy"]
     assert "frame-ancestors 'none'" in policy
     assert "unsafe" not in policy
+
+
+def test_every_error_has_one_format(app):
+    class Body(BaseModel):
+        name: str
+
+    @app.post("/test/body")
+    def body(body: Body):
+        raise ApiError(409, "taken", "The name is taken.", folder="Photos")
+
+    @app.get("/test/broken")
+    def broken():
+        raise RuntimeError("secret detail")
+
+    client = TestClient(
+        app,
+        base_url="http://localhost",
+        headers={"X-Lazy-Gallery": "1", "Content-Type": "application/json"},
+        client=("127.0.0.1", 1),
+        raise_server_exceptions=False,
+    )
+    taken = client.post("/test/body", json={"name": "a"})
+    assert taken.status_code == 409
+    assert taken.json() == {"error": {"code": "taken", "message": "The name is taken.", "folder": "Photos"}}
+    for answer, status, code in (
+        (client.post("/test/body", json={}), 422, "invalid_request"),
+        (client.post("/test/body", content="{"), 422, "invalid_request"),
+        (client.get("/test/broken"), 500, "internal_error"),
+        (client.get("/api/unknown"), 404, "not_found"),
+        (client.get("/api/scans"), 405, "method_not_allowed"),
+        (client.post("/api/scans", headers={"X-Lazy-Gallery": "0"}), 403, "missing_header"),
+        (client.get("/", headers={"Host": "evil.example"}), 403, "host_not_allowed"),
+    ):
+        assert answer.status_code == status
+        error = answer.json()["error"]
+        assert (error["code"], error.keys()) == (code, {"code", "message"})
+        assert "secret" not in answer.text
 
 
 def test_page_and_its_paths(tmp_path):
