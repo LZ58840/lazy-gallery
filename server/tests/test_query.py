@@ -660,7 +660,7 @@ def test_plan_without_sort(library, sort, order):
 @pytest.mark.parametrize(
     ("querystring", "listed", "probed"),
     [
-        ("folder=P", "files USING COVERING INDEX files_present_items (folder_id=?)", "files EXISTS"),
+        ("folder=P", "files USING COVERING INDEX files_present_folder (folder_id=?)", "files EXISTS"),
         (
             "folder=P/a",
             "files USING COVERING INDEX files_present_items (folder_id=? AND rel_path>? AND rel_path<?)",
@@ -710,7 +710,7 @@ def test_small_set_is_read_first(library, monkeypatch):
     view = library.view("folder=P&tag=x&not=y")
     assert view.few
     lines = "\n".join(plan(library, view.select(9)))
-    assert "files_present_items" not in lines
+    assert "files_present_folder" not in lines
     assert "SEARCH files EXISTS USING INDEX files_by_item (item_id=?)" in lines
     assert "item_tags_by_tag (tag_id=?)" in lines
     assert library.ids("folder=P&tag=x&not=y") == [items[2]]

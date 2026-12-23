@@ -61,7 +61,9 @@ CREATE INDEX items_by_date ON items(missing_since, taken_at, id, media_type);
 CREATE INDEX items_by_name ON items(missing_since, name_sort, id, media_type, taken_at);
 -- Partial, because a missing file can leave its old path to a new file.
 CREATE UNIQUE INDEX files_present_path ON files(folder_id, rel_path) WHERE present = 1;
--- With item_id, so that a folder filter does not read the table.
+-- With item_id, so that a folder filter does not read the table. A list in the order of item_id is
+-- made in half the time, which matters for a whole source folder.
+CREATE INDEX files_present_folder ON files(folder_id, item_id) WHERE present = 1;
 CREATE INDEX files_present_items ON files(folder_id, rel_path, item_id) WHERE present = 1;
 CREATE INDEX files_missing_path ON files(folder_id, rel_path, item_id) WHERE present = 0;
 CREATE INDEX files_by_item ON files(item_id);
