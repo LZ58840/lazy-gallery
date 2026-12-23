@@ -25,7 +25,8 @@ BROWSER = SETUP + """
 TMPDIR=$(mktemp -d -p /tmp lg.XXXXXX)
 export TMPDIR FONTCONFIG_FILE="$(fonts-conf)"
 stop_all() {
-  rc=$?; trap '' TERM INT HUP; export -n TMPDIR
+  rc=$?; set +e  # kill fails if a process has just ended, and the rest must still run
+  trap '' TERM INT HUP; export -n TMPDIR
   for i in $(seq 40); do
     left=$(grep -slF "TMPDIR=$TMPDIR" /proc/[0-9]*/environ | cut -d/ -f3) || true
     [ -n "$left" ] || break
