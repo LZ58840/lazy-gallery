@@ -62,6 +62,14 @@ SERVER = [
     "server/lazy_gallery/**/*.py",
     "server/lazy_gallery/schema/*.sql",
 ]
+MEDIA = JOBS + [
+    "server/lazy_gallery/library/__init__.py",
+    "server/lazy_gallery/library/item_files.py",
+    "server/lazy_gallery/library/metadata.py",
+    "server/lazy_gallery/library/source.py",
+    "server/lazy_gallery/media/__init__.py",
+    "server/lazy_gallery/media/ffmpeg.py",
+]
 
 # One row for each tests/test_*.py. A test sees only the files in its row, so a missing
 # entry fails with ModuleNotFoundError. A test file without a row fails :drift.
@@ -85,7 +93,28 @@ TESTS = {
             "server/lazy_gallery/library/identity.py",
         ],
     },
+    "test_items": {
+        "srcs": SERVER,
+        "fixtures": ["direct", "photos"],
+        "labels": ["media"],
+        "tools": ["//tools:ffmpeg"],
+    },
     "test_jobs": {"srcs": JOBS},
+    "test_metadata": {
+        "srcs": MEDIA,
+        "fixtures": [
+            "direct",
+            "edge_frame",
+            "edge_timing",
+            "hevc_4k",
+            "hostile",
+            "mpeg4",
+            "photos",
+            "remux",
+        ],
+        "labels": ["media"],
+        "tools": ["//tools:ffmpeg"],
+    },
     "test_query": {
         "srcs": [
             "server/lazy_gallery/__init__.py",
@@ -93,8 +122,27 @@ TESTS = {
             "server/lazy_gallery/schema/*.sql",
         ],
     },
+    "test_ranges": {
+        "srcs": [
+            "server/lazy_gallery/__init__.py",
+            "server/lazy_gallery/media/__init__.py",
+            "server/lazy_gallery/media/ranges.py",
+        ],
+    },
     "test_schedule": {"srcs": JOBS},
     "test_security": {"srcs": SERVER},
+    "test_thumbs": {
+        "srcs": MEDIA + ["server/lazy_gallery/media/thumbs.py"],
+        "fixtures": [
+            "direct",
+            "edge_frame",
+            "edge_timing",
+            "hostile",
+            "photos",
+        ],
+        "labels": ["media"],
+        "tools": ["//tools:ffmpeg"],
+    },
 }
 
 [target(

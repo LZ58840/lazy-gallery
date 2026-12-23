@@ -25,6 +25,8 @@ from .config import Config
 from .db import Database, make_backup
 from .errors import add_error_handlers
 from .jobs import Jobs
+from .library.metadata import probe_item
+from .media.thumbs import make_display, make_thumb
 from .schedule import Schedule
 from .security import Security
 
@@ -53,6 +55,9 @@ def create_app(config: Config, dist: Path | None = None) -> FastAPI:
     db = Database(config.database)
     jobs = Jobs(db)
     jobs.register("backup", lambda job: make_backup(db, config.backups, datetime.date.today()))
+    jobs.register("probe", lambda job: probe_item(db, job))
+    jobs.register("thumb", lambda job: make_thumb(db, config, job))
+    jobs.register("display", lambda job: make_display(db, config, job))
     schedule = Schedule(db, jobs, config)
 
     @asynccontextmanager

@@ -57,3 +57,38 @@ def run_jobs():
             pass
 
     return run
+
+
+@pytest.fixture
+def add_item(db, tmp_path):
+    """add_item(path, name) copies a file into a source folder and adds it as a new item. Returns its id."""
+    import os
+    import shutil
+
+    from lazy_gallery.library.source import media_type
+
+    root = tmp_path / "media"
+    root.mkdir()
+    with db.write() as connection:
+        folder = connection.execute(
+            "INSERT INTO folders(name, name_key, path, state) VALUES ('Media', 'media', ?, 'ok')",
+            (str(root),),
+        ).lastrowid
+
+    def add(source, name=None, taken_at="2020-09-13T12:26:40"):
+        path = root / (name or source.name)
+        shutil.copyfile(source, path)
+        os.utime(path, ns=(1_600_000_000 * 10**9,) * 2)
+        with db.write() as connection:
+            item = connection.execute(
+                """INSERT INTO items(media_type, name, name_sort, taken_at, taken_from, created_at)
+                   VALUES (?, ?, ?, ?, 'mtime', '2020-09-13T12:26:40Z')""",
+                (media_type(path.name), path.name, path.name.casefold(), taken_at),
+            ).lastrowid
+            connection.execute(
+                "INSERT INTO files(item_id, folder_id, rel_path, size, mtime_ns) VALUES (?, ?, ?, ?, ?)",
+                (item, folder, path.name, path.stat().st_size, path.stat().st_mtime_ns),
+            )
+        return item
+
+    return add
