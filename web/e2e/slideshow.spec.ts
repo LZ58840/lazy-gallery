@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect, expectMoving, isPaused, test, timeOf, video } from './gallery'
 
@@ -114,7 +116,8 @@ test('video plays to end with conversion', async ({ page, gallery }) => {
 
 test('slow remux is not skipped', async ({ page, gallery }) => {
   test.setTimeout(150_000)
-  gallery.ffmpeg('sleep 45')
+  const go = join(gallery.root, 'go')
+  gallery.ffmpeg(`until [ -e ${go} ]; do sleep 0.1; done`)
   gallery.fixture('remux/h264_aac.flv', 'one/slow.flv', '2024-01-08T12:00:00Z')
   gallery.photo('one/last.jpg', '2024-01-05T12:00:00Z')
   await gallery.add('one')
@@ -124,6 +127,7 @@ test('slow remux is not skipped', async ({ page, gallery }) => {
   await page.waitForTimeout(35_000)
   expect(await names(page)).toEqual(['slow.flv'])
   expect(await timeOf(page)).toBe(0)
+  writeFileSync(go, '')
   await expectMoving(page)
   await expect(end(page)).toBeVisible({ timeout: 40_000 })
   expect(await names(page)).toEqual(['slow.flv', 'last.jpg'])

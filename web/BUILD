@@ -80,6 +80,7 @@ target(
 
 # Browser specs: one row for each e2e/<name>.spec.ts. A spec without a row fails :e2e_drift.
 #   fixtures  the families of //fixtures that it needs
+#   timeout   if 5 minutes are not enough
 #   media     True if it plays H.264 or AAC. It then runs only in browsers that can.
 SPECS = {
     "albums": {},
@@ -108,6 +109,7 @@ SPECS = {
     "slideshow": {
         "fixtures": ["direct", "remux", "mpeg4", "edge_frame"],
         "media": True,
+        "timeout": "8m", # videos play to their end, so it takes 4 minutes
     },
     "stack": {
         "fixtures": ["direct", "mpeg4"],
@@ -163,7 +165,7 @@ node node_modules/@playwright/test/cli.js test --config "$ws/web/playwright.conf
 """.format(browser = browser, spec = spec),
     failure_out = {"results": "test-results/"},
     resources = {"cpu": 2},
-    timeout = "5m",
+    timeout = row.get("timeout", "5m"),
     cache = SMALL,
 ) for (spec, row) in SPECS.items() for (browser, plays_media) in BROWSERS.items() if plays_media or not row.get("media")]
 
