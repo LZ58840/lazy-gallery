@@ -129,13 +129,16 @@ class Jobs:
 
     def cancel(self, connection: sqlite3.Connection, key: str) -> None:
         """Removes a queued job, or tells a running one to stop. Does nothing if there is none."""
-        connection.execute("DELETE FROM jobs WHERE dedupe_key = ? AND state = 'queued'", (key,))
+        # The condition on state is the one of the index jobs_active_key.
         row = connection.execute(
-            "UPDATE jobs SET state = 'cancelled' WHERE dedupe_key = ? AND state = 'running' RETURNING id",
-            (key,),
+            "SELECT id, state FROM jobs WHERE dedupe_key = ? AND state IN ('queued', 'running')", (key,)
         ).fetchone()
-        if row and (job := self._running.get(row["id"])):
-            self._db.after_commit(job.cancelled.set)
+        if row and row["state"] == "queued":
+            connection.execute("DELETE FROM jobs WHERE id = ?", (row["id"],))
+        elif row:
+            connection.execute("UPDATE jobs SET state = 'cancelled' WHERE id = ?", (row["id"],))
+            if job := self._running.get(row["id"]):
+                self._db.after_commit(job.cancelled.set)
 
     def start(self) -> None:
         """Repairs the queue after a stop or a crash, then starts the workers."""
