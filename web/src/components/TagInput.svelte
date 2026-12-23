@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tags } from '../lib/library'
-  import { recent, suggest } from '../lib/tags'
+  import { recent, suggest, tagKey } from '../lib/tags'
   import { formatNumber } from '../lib/format'
   import Icon from './Icon.svelte'
 
@@ -27,9 +27,10 @@
   const active = $derived(options.length ? Math.min(chosen, options.length - 1) : -1)
 
   export const focus = () => input.focus({ preventScroll: true })
-  /** Picks what Enter would pick. */
+  /** Picks the tag that has exactly the typed name. */
   export function take() {
-    if (text.trim() && options[active]) pick(options[active].name)
+    const typed = options.find(({ name }) => tagKey(name) === tagKey(text))
+    if (typed) pick(typed.name)
   }
 
   function pick(name: string) {
@@ -39,7 +40,8 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
-    if (event.isComposing) return
+    // An input method uses these keys itself, and the page must not take them.
+    if (event.isComposing) return event.stopPropagation()
     const { key } = event
     // In the empty field, the arrow keys to the sides belong to the page: the viewer goes to the next item.
     if (!text && (key === 'ArrowLeft' || key === 'ArrowRight')) return

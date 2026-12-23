@@ -1,12 +1,13 @@
 <script lang="ts">
   import { changeAlbumItems, changeTags, createAlbum, errorText } from '../api'
   import { readControls } from '../filter'
+  import { say, said, start as startWork, work } from '../lib/bulk'
   import { formatNumber, plural } from '../lib/format'
   import { albums } from '../lib/library'
-  import { allIds, inGroups } from '../lib/selection'
-  import { refreshStatus } from '../lib/status'
+  import { allIds } from '../lib/selection'
   import { tagKey, used } from '../lib/tags'
   import AlbumPicker from './AlbumPicker.svelte'
+  import BulkStatus from './BulkStatus.svelte'
   import Icon from './Icon.svelte'
   import Modal from './Modal.svelte'
   import TagInput from './TagInput.svelte'
@@ -21,19 +22,7 @@
   }
   let { selected = $bindable(), search, count, covered }: Props = $props()
 
-  /** One change of many items. After a failure, it can continue where it stopped. */
-  interface Job {
-    ids: number[]
-    send: (group: number[]) => Promise<unknown>
-    /** What to say when all items are changed. */
-    result: string
-    clear: boolean
-  }
-  let job = $state.raw<Job | null>(null)
-  let done = $state(0)
-  let failure = $state('')
   let dialog = $state<'tags' | 'album' | null>(null)
-  let said = $state('') // the last result, or why something failed
   let found = $state<number | null>(null) // while all items of the view are collected
   let collecting: AbortController | undefined
 
@@ -44,57 +33,35 @@
   let naming = $state(false)
   let problem = $state('')
 
-  const album = $derived(readControls(search).album)
+  /** The album of the view, if items can be removed from it. */
+  const album = $derived.by(() => {
+    const shown = readControls(search).album
+    return $albums?.find(({ id, kind }) => id === Number(shown) && kind === 'manual')
+  })
   const items = $derived(plural(selected.size, 'item'))
-  const busy = $derived(job !== null || found !== null)
+  const busy = $derived($work !== null || found !== null)
 
   $effect(() => {
     void search
     return () => collecting?.abort()
   })
-  $effect(() => {
-    if (!said) return
-    const timer = setTimeout(() => (said = ''), 6000)
-    return () => clearTimeout(timer)
-  })
 
-  function start(send: Job['send'], result: string, clear = false) {
+  async function start(send: (group: number[]) => Promise<unknown>, result: string, clear = false, ids = selected) {
     dialog = null
-    said = ''
-    done = 0
-    job = { ids: [...selected], send, result, clear }
-    void run()
-  }
-
-  async function run() {
-    const { ids, send, result, clear } = job!
-    const before = done
-    failure = ''
-    try {
-      await inGroups(ids.slice(before), send, (count) => (done = before + count))
-      said = result
-      job = null
-      if (clear) selected = new Set()
-    } catch (reason) {
-      failure = errorText(reason)
-    }
-    void refreshStatus()
-  }
-
-  /** Only the items that are not changed yet stay selected. */
-  function stop() {
-    selected = new Set(job!.ids.slice(done))
-    job = null
+    const left = await startWork({ ids: [...ids], send, result })
+    if (selected !== ids) return // the user has selected something else, or has opened another view
+    // Only the items that are not changed yet stay selected.
+    if (left.length || clear) selected = new Set(left)
   }
 
   async function selectAll() {
     const { signal } = (collecting = new AbortController())
-    said = ''
+    say('')
     found = 0
     try {
       selected = new Set(await allIds(search, (count) => (found = count), signal))
     } catch (reason) {
-      if (!signal.aborted) said = errorText(reason)
+      if (!signal.aborted) say(errorText(reason))
     } finally {
       if (collecting.signal === signal) found = null
     }
@@ -104,30 +71,42 @@
     remove = false
     names = []
     text = ''
+    problem = ''
     dialog = 'tags'
   }
 
   function applyTags(event: SubmitEvent) {
     event.preventDefault()
     input?.take()
+    if (text.trim() && !names.some((name) => tagKey(name) === tagKey(text))) {
+      problem = `No tag is named “${text.trim()}”. Choose one from the list.`
+      return
+    }
     if (!names.length) return
     const chosen = $state.snapshot(names)
     const quoted = chosen.map((name) => `“${name}”`).join(', ')
     if (!remove) chosen.toReversed().forEach(used)
-    start(
-      (ids) => changeTags(ids, { [remove ? 'remove' : 'add']: chosen }),
+    const change = { [remove ? 'remove' : 'add']: chosen }
+    void start(
+      (ids) => changeTags(ids, change),
       remove ? `Removed ${quoted} from ${items}.` : `Added ${quoted} to ${items}.`,
     )
   }
 
-  const addTo = (target: { id: number; name: string }) =>
-    start((add) => changeAlbumItems(target.id, { add }), `Added ${items} to “${target.name}”.`)
+  const addTo = (target: { id: number; name: string }, ids = selected) =>
+    start(
+      (add) => changeAlbumItems(target.id, { add }),
+      `Added ${plural(ids.size, 'item')} to “${target.name}”.`,
+      false,
+      ids,
+    )
 
   async function addToNew(name: string) {
+    const ids = selected
     naming = true
     problem = ''
     try {
-      addTo(await createAlbum(name))
+      void addTo(await createAlbum(name), ids)
     } catch (reason) {
       problem = errorText(reason)
     } finally {
@@ -135,10 +114,14 @@
     }
   }
 
+  function removeFrom({ id, name }: { id: number; name: string }) {
+    void start((remove) => changeAlbumItems(id, { remove }), `Removed ${items} from “${name}”.`, true)
+  }
+
   function clear() {
     collecting?.abort()
     selected = new Set()
-    said = ''
+    say('')
   }
 
   function onkeydown(event: KeyboardEvent) {
@@ -154,62 +137,41 @@
 
 <svelte:window {onkeydown} />
 
-{#if selected.size || busy || said}
-  <section class="selection" aria-label="Selection">
-    {#if job}
-      <div class="work">
-        <p role="status"><strong>{formatNumber(done)} of {formatNumber(job.ids.length)} done</strong></p>
-        {#if failure}
-          <p class="error name" role="alert">{failure}</p>
-          <div class="actions">
-            <button class="button primary" type="button" onclick={run}
-              ><Icon name="refresh" />Try the other {formatNumber(job.ids.length - done)}</button
-            >
-            <button class="button" type="button" onclick={stop}>Stop here</button>
-          </div>
-        {:else}
-          <progress max={job.ids.length} value={done} aria-label="Progress"></progress>
+{#if !covered && (selected.size || busy || $said)}
+  <section class="bottom-bar" aria-label="Selection">
+    {#if !$work && (selected.size || found !== null)}
+      <div class="actions">
+        <button class="button quiet icon" type="button" aria-label="Clear the selection" title="Clear the selection (Esc)" onclick={clear}
+          ><Icon name="close" /></button
+        >
+        <p class="count" aria-live="polite">
+          <strong>{found === null ? `${formatNumber(selected.size)} selected` : `Selecting, ${formatNumber(found)}`}</strong>
+        </p>
+        <button class="button quiet all" type="button" disabled={busy || (count !== null && selected.size >= count)} onclick={selectAll}>
+          Select all{count === null ? '' : ` ${formatNumber(count)}`}<span class="visually-hidden"> in this view</span>
+        </button>
+      </div>
+      <div class="actions">
+        <button class="button" type="button" title="Change tags (T)" aria-keyshortcuts="t" disabled={busy} onclick={openTags}
+          ><Icon name="tag" />Tags</button
+        >
+        <button
+          class="button"
+          type="button"
+          disabled={busy}
+          onclick={() => {
+            problem = ''
+            dialog = 'album'
+          }}><Icon name="album" />Add to album</button
+        >
+        {#if album}
+          <button class="button" type="button" disabled={busy} onclick={() => removeFrom(album)}
+            ><Icon name="close" /><span>Remove<span class="wide">&nbsp;from this album</span></span></button
+          >
         {/if}
       </div>
-    {:else}
-      {#if selected.size || found !== null}
-        <div class="actions">
-          <button class="button quiet icon" type="button" aria-label="Clear the selection" title="Clear the selection (Esc)" onclick={clear}
-            ><Icon name="close" /></button
-          >
-          <p class="count" aria-live="polite">
-            <strong>{found === null ? `${formatNumber(selected.size)} selected` : `Selecting, ${formatNumber(found)}`}</strong>
-          </p>
-          <button class="button quiet all" type="button" disabled={busy || (count !== null && selected.size >= count)} onclick={selectAll}>
-            Select all{count === null ? '' : ` ${formatNumber(count)}`}<span class="visually-hidden"> in this view</span>
-          </button>
-        </div>
-        <div class="actions">
-          <button class="button" type="button" title="Change tags (T)" aria-keyshortcuts="t" disabled={busy} onclick={openTags}
-            ><Icon name="tag" />Tags</button
-          >
-          <button
-            class="button"
-            type="button"
-            disabled={busy}
-            onclick={() => {
-              problem = ''
-              dialog = 'album'
-            }}><Icon name="album" />Add to album</button
-          >
-          {#if album && $albums?.some(({ id, kind }) => id === Number(album) && kind === 'manual')}
-            <button
-              class="button"
-              type="button"
-              disabled={busy}
-              onclick={() => start((remove) => changeAlbumItems(Number(album), { remove }), `Removed ${items} from this album.`, true)}
-              ><Icon name="close" /><span>Remove<span class="wide">&nbsp;from this album</span></span></button
-            >
-          {/if}
-        </div>
-      {/if}
-      {#if said}<p class="said name" role="status">{said}</p>{/if}
     {/if}
+    <BulkStatus />
   </section>
 {/if}
 
@@ -258,6 +220,7 @@
           if (!names.some((other) => tagKey(other) === tagKey(name))) names.push(name)
         }}
       />
+      {#if problem}<p class="error name" role="alert">{problem}</p>{/if}
       <div class="end">
         <button class="button" type="button" onclick={() => (dialog = null)}>Cancel</button>
         <button class="button primary" type="submit" disabled={!names.length && !text.trim()}>
@@ -269,30 +232,12 @@
   </Modal>
 {:else if dialog === 'album'}
   <Modal title="Add {items} to album" onclose={() => (dialog = null)}>
-    <AlbumPicker busy={naming} onpick={addTo} onnew={addToNew} />
+    <AlbumPicker busy={naming} onpick={(album) => addTo(album)} onnew={addToNew} />
     {#if problem}<p class="error name" role="alert">{problem}</p>{/if}
   </Modal>
 {/if}
 
 <style>
-  .selection {
-    position: fixed;
-    inset: auto 0 calc(16px + env(safe-area-inset-bottom));
-    z-index: 4;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: 6px 12px;
-    width: fit-content;
-    max-width: calc(100vw - 32px);
-    margin: 0 auto;
-    padding: 6px;
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    background: var(--surface);
-    box-shadow: var(--shadow);
-  }
   .actions,
   .end {
     display: flex;
@@ -309,20 +254,6 @@
   }
   .all {
     color: var(--accent);
-  }
-  .said {
-    padding: 8px 12px;
-  }
-  .work {
-    display: grid;
-    gap: 8px;
-    min-width: min(320px, 100%);
-    padding: 8px;
-    font-variant-numeric: tabular-nums;
-  }
-  progress {
-    width: 100%;
-    accent-color: var(--accent);
   }
   form {
     display: grid;
@@ -374,16 +305,7 @@
     background: var(--raised);
     cursor: pointer;
   }
-  /* On a phone, it covers the main links at the lower edge. */
   @media (max-width: 599px) {
-    .selection {
-      bottom: 0;
-      width: 100%;
-      max-width: none;
-      padding-bottom: calc(6px + env(safe-area-inset-bottom));
-      border-width: 1px 0 0;
-      border-radius: 0;
-    }
     .actions {
       flex: 1 1 100%;
     }

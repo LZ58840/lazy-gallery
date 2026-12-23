@@ -1,5 +1,7 @@
 <script lang="ts">
+  import BulkStatus from './components/BulkStatus.svelte'
   import Icon, { type IconName } from './components/Icon.svelte'
+  import { said, work } from './lib/bulk'
   import { offline, status } from './lib/status'
   import { withValues } from './filter'
   import { navigate, route, type View } from './router'
@@ -64,6 +66,10 @@
 {:else if $route.view === 'play'}
   {#key search}<Play {search} />{/key}
 {/if}
+<!-- The grid has its own bar for the selection, and shows it there. -->
+{#if $route.view !== 'grid' && ($work || $said)}
+  <section class="bottom-bar elsewhere" aria-label="Selection"><BulkStatus /></section>
+{/if}
 
 <style>
   nav {
@@ -104,6 +110,11 @@
   .offline {
     padding: 8px 20px;
     color: var(--danger);
+  }
+  /* Above the main links of a phone, and above the controls of the viewer and the slideshow. */
+  .elsewhere {
+    bottom: calc(84px + env(safe-area-inset-bottom));
+    z-index: 11;
   }
   .first {
     display: grid;

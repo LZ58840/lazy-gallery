@@ -124,6 +124,24 @@ test('a refused tag says why, and names the photo', async ({ page, gallery }) =>
   await expect(page.getByText('This tag is already there.')).toBeVisible()
 })
 
+test('keys that an input method uses do not reach the viewer', async ({ page, gallery }) => {
+  gallery.photos('one', 2)
+  await gallery.add('one')
+  await page.goto(`${gallery.url}/item/${await gallery.id('0000.jpg')}`)
+  await expect(picture(page, '0000.jpg')).toBeVisible()
+  await page.keyboard.press('t')
+  await expect(field(page)).toBeFocused()
+  for (const key of ['ArrowRight', 'i', 'Escape']) {
+    await field(page).evaluate(
+      (node, key) => node.dispatchEvent(new KeyboardEvent('keydown', { key, isComposing: true, bubbles: true, cancelable: true })),
+      key,
+    )
+  }
+  await page.waitForTimeout(200)
+  await expect(picture(page, '0000.jpg')).toBeVisible()
+  await expect(field(page)).toBeVisible()
+})
+
 test('albums of one item', async ({ page, gallery }) => {
   gallery.photos('one', 2)
   await gallery.add('one')

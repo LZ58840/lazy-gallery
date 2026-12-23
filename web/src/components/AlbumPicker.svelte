@@ -24,11 +24,13 @@
       .sort((a, b) => Number(same(b)) - Number(same(a))),
   )
   const canCreate = $derived(onnew && name && !usable.some(same))
+  /** What Enter takes. It is marked in the list. A new name is never replaced by an album with a similar name. */
+  const first = $derived(name ? (found.find(same) ?? (onnew ? undefined : found[0])) : undefined)
 
   function submit(event: SubmitEvent) {
     event.preventDefault()
     if (busy || !name) return
-    if (found[0]) onpick(found[0])
+    if (first) onpick(first)
     else if (canCreate) onnew?.(name)
   }
 </script>
@@ -46,22 +48,23 @@
     bind:value={text}
   />
   <ul aria-label="Albums">
+    {#if canCreate}
+      <li>
+        <button type="button" aria-current="true" disabled={busy} onclick={() => onnew?.(name)}>
+          <Icon name="plus" /><span class="name"><span class="muted">New album</span> {name}</span>
+        </button>
+      </li>
+    {/if}
     {#each found as album (album.id)}
       <li>
-        <button type="button" disabled={busy} onclick={() => onpick(album)}>
+        <button type="button" aria-current={album === first ? 'true' : undefined} disabled={busy} onclick={() => onpick(album)}>
           <Icon name={album.kind === 'manual' ? 'album' : 'query'} />
           <span class="name">{album.name}</span>
           <span class="muted">{album.kind === 'query' ? 'Saved query, ' : ''}{formatNumber(album.count)}</span>
         </button>
       </li>
     {/each}
-    {#if canCreate}
-      <li>
-        <button type="button" disabled={busy} onclick={() => onnew?.(name)}>
-          <Icon name="plus" /><span class="name"><span class="muted">New album</span> {name}</span>
-        </button>
-      </li>
-    {:else if !found.length}
+    {#if !canCreate && !found.length}
       <li class="muted note">
         {#if !$albums}Loading{:else if name && usable.some(same)}The item is already in this album.{:else if onnew}Type a name to make an album.{:else}No albums{/if}
       </li>
@@ -99,6 +102,9 @@
   }
   button:hover:enabled {
     background: var(--raised);
+  }
+  button[aria-current] {
+    box-shadow: inset 0 0 0 1px var(--accent);
   }
   button:focus-visible {
     outline-offset: -2px;

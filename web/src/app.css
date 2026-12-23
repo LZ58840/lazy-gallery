@@ -133,6 +133,36 @@ select {
   border-radius: var(--radius);
   background: var(--surface);
 }
+/* The bar for the selection and for a change of many items. */
+.bottom-bar {
+  position: fixed;
+  inset: auto 0 calc(16px + env(safe-area-inset-bottom));
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 12px;
+  width: fit-content;
+  max-width: calc(100vw - 32px);
+  margin: 0 auto;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+/* On a phone, it covers the main links at the lower edge. */
+@media (max-width: 599px) {
+  .bottom-bar {
+    bottom: 0;
+    width: 100%;
+    max-width: none;
+    padding-bottom: calc(6px + env(safe-area-inset-bottom));
+    border-width: 1px 0 0;
+    border-radius: 0;
+  }
+}
 .muted {
   color: var(--muted);
 }
