@@ -124,7 +124,7 @@ exec "$py" -m lazy_gallery.db "$LAZY_GALLERY_HOME"
 """,
 )
 
-SAMPLES = ["photos", "direct", "remux", "copies"]
+SAMPLES = ["photos", "direct", "remux", "mpeg4", "copies"]
 
 target(
     name = "seed_dev",
