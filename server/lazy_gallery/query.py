@@ -299,6 +299,13 @@ def parse(querystring: str) -> Parsed:
     return Parsed(result, tuple(ignored))
 
 
+def has_too_many_tags(parsed: Parsed, view: View) -> bool:
+    """Over MAX_TAGS in all filters of the view together, or already in the filter that was read."""
+    dropped = any(_READERS.get(key) is _tag and _tag(text) for key, text in parsed.ignored)
+    used = sum(len(part.tags) + len(part.any_tags) + len(part.not_tags) for part in view.filters)
+    return dropped or used > MAX_TAGS
+
+
 def _unique(names: list[str]) -> tuple[str, ...]:
     by_key: dict[str, str] = {}
     for name in names:

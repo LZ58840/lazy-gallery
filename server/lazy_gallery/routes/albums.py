@@ -56,7 +56,8 @@ def create(request: Request, new: NewAlbum) -> dict:
         (new.query or "").encode()
     except UnicodeEncodeError:
         raise ApiError(400, "invalid_album", "The filter contains a character that is not valid.") from None
-    stored = None if new.query is None else query.canonical(query.parse(new.query).filter)
+    parsed = query.parse(new.query or "")
+    stored = None if new.query is None else query.canonical(parsed.filter)
     with state.db.write() as connection:
         album_id = connection.execute(
             "INSERT INTO albums(name, kind, query, created_at) VALUES (?, ?, ?, ?)",
@@ -69,6 +70,12 @@ def create(request: Request, new: NewAlbum) -> dict:
                 400,
                 "invalid_album",
                 "The filter uses an unknown album, or too many saved queries in each other.",
+            )
+        if query.has_too_many_tags(parsed, view):
+            raise ApiError(
+                400,
+                "invalid_album",
+                f"A saved query can use at most {query.MAX_TAGS} tags, together with the saved queries in it.",
             )
         _change(connection, state.jobs, album_id, new.item_ids, [])
         state.db.content_changed()

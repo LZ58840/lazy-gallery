@@ -153,6 +153,26 @@ def test_saved_query_needs_an_existing_album(client, items):
     assert error(create(client, "x", "query", query=f"album={album}")) == (400, "invalid_album")
 
 
+def test_saved_query_uses_at_most_50_tags(client, db, items):
+    def tags(key, first, last):
+        return "&".join(f"{key}=t{number}" for number in range(first, last + 1))
+
+    message = "at most 50 tags"
+    inner = saved(client, tags("tag", 1, 20) + "&" + tags("any", 21, 30))
+    middle = saved(client, f"album={inner['id']}&" + tags("not", 31, 50))
+    saved(client, f"album={middle['id']}&type=video")
+    for query in (f"album={middle['id']}&tag=t51", tags("tag", 1, 51)):
+        answer = create(client, "x", "query", query=query)
+        assert error(answer) == (400, "invalid_album")
+        assert message in answer.json()["error"]["message"]
+    assert len(albums(client)) == 3
+    # An album from before this limit still opens.
+    with db.write() as connection:
+        connection.execute("UPDATE albums SET query = query || '&any=t51' WHERE id = ?", (middle["id"],))
+    assert view(client, f"album={middle['id']}")[1].count("unknown_album") == 0
+    assert len(albums(client)) == 3
+
+
 def test_edit_with_redirected_id(client, items):
     album = create(client, item_ids=[OLD, items[0]]).json()
     assert (album["count"], album["cover"]["id"]) == (1, items[0])
