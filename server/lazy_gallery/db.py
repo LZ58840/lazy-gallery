@@ -66,12 +66,13 @@ class Database:
         self._after_commit: list[Callable[[], None]] = []
         # Rises when a page can show something new. It starts at the clock, so it also rises over a restart.
         self.change = time.time_ns() // 1_000_000
+        self._readers_lock = threading.Lock()  # not _lock, so that a read never waits for a writer
         self._readers: weakref.WeakSet[_Connection] = weakref.WeakSet()
         self._local = threading.local()
         self._migrate()
 
     def close(self) -> None:
-        with self._lock:
+        with self._lock, self._readers_lock:
             for reader in list(self._readers):
                 reader.sql.close()
             self._writer.sql.close()
@@ -111,7 +112,7 @@ class Database:
     def read(self) -> Iterator[sqlite3.Connection]:
         if not hasattr(self._local, "reader"):
             reader = _Connection(self.path.absolute().as_uri() + "?mode=ro")
-            with self._lock:
+            with self._readers_lock:
                 self._readers.add(reader)
             self._local.reader = reader
         connection = self._local.reader.sql

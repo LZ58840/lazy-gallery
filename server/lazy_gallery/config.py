@@ -31,7 +31,9 @@ def claim_folder(folder: Path) -> None:
         folder.mkdir(exist_ok=True)
         filled = any(folder.iterdir())
         if not filled:
-            marker.write_text("Lazy Gallery made this folder and deletes old files in it.\n", encoding="utf-8")
+            marker.write_text(
+                "Lazy Gallery made this folder and deletes old files in it.\n", encoding="utf-8"
+            )
     except OSError as error:
         raise ConfigError(f"The folder {folder} cannot be used: {error.strerror}.") from error
     if filled:

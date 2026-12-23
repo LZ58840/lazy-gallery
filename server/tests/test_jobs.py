@@ -1,9 +1,10 @@
+import sqlite3
 import threading
 import time
 
 import pytest
 
-from lazy_gallery.jobs import MAX_ATTEMPTS, URGENT, Jobs
+from lazy_gallery.jobs import INTERRUPTED, MAX_ATTEMPTS, URGENT, Jobs, TryLater
 
 
 @pytest.fixture
@@ -167,6 +168,100 @@ def test_stop_queues_the_running_job_again(db):
     [row] = rows(db)
     assert (row["state"], row["attempts"], row["error"]) == ("queued", 0, None)
     assert not jobs.run_next("disk")
+
+
+def test_stop_does_not_count_for_a_job_that_goes_on(db, monkeypatch):
+    monkeypatch.setattr("lazy_gallery.jobs.STOP_SECONDS", 0.05)
+    jobs = Jobs(db)
+    started, release = threading.Event(), threading.Event()
+
+    def hash_file(job):
+        started.set()
+        release.wait(10)
+
+    jobs.register("hash", hash_file)
+    jobs.start()
+    add(db, jobs, "hash")
+    assert started.wait(10)
+    jobs.stop()
+    [row] = rows(db)
+    assert (row["state"], row["attempts"]) == ("running", 0)
+    release.set()
+    wait_until(lambda: rows(db) == [])
+
+
+def test_job_that_kills_the_server_is_not_tried_forever(db):
+    def start():
+        jobs = Jobs(db)
+        jobs.start()  # without handlers, nothing runs
+        jobs.stop()
+
+    add(db, Jobs(db), "hash")
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        start()
+        assert Jobs(db)._claim(["hash"], 99)  # and then the process ends
+        assert rows(db)[0]["attempts"] == attempt
+    start()
+    [row] = rows(db)
+    assert (row["state"], row["error"]) == ("failed", INTERRUPTED)
+    assert row["finished_at"]
+
+
+def test_job_runs_again_when_its_end_could_not_be_saved(db, jobs, monkeypatch):
+    ran = []
+    jobs.register("scan", lambda job: ran.append(job.id))
+    first = add(db, jobs, "scan")
+    finish, problems = jobs._finish, [sqlite3.OperationalError("database or disk is full")]
+
+    def finish_with_problems(*arguments):
+        if problems:
+            raise problems.pop()
+        finish(*arguments)
+
+    monkeypatch.setattr(jobs, "_finish", finish_with_problems)
+    with pytest.raises(sqlite3.OperationalError):
+        jobs.run_next("disk")
+    assert add(db, jobs, "scan") == first
+    assert jobs.run_next("disk")
+    assert ran == [first, first]
+    assert rows(db) == []
+
+
+def test_cancelled_job_goes_away_when_its_end_could_not_be_saved(db, jobs, monkeypatch):
+    def scan(job):
+        with db.write() as connection:
+            jobs.cancel(connection, "scan")
+
+    jobs.register("scan", scan)
+    add(db, jobs, "scan")
+    monkeypatch.setattr(jobs, "_finish", lambda job, error: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        jobs.run_next("disk")
+    assert not jobs.run_next("disk")
+    assert rows(db) == []
+
+
+def test_no_second_attempt_when_there_is_no_room(db, jobs, run_jobs):
+    calls = []
+
+    def display(job):
+        calls.append(1)
+        raise TryLater("The disk is full.")
+
+    jobs.register("display", display)
+    add(db, jobs, "display")
+    run_jobs(jobs)
+    [row] = rows(db)
+    assert (len(calls), row["state"], row["error"], row["attempts"]) == (1, "failed", "The disk is full.", 1)
+
+
+def test_failed_job_is_found_with_an_index(db):
+    for sql in ("SELECT 1 FROM", "DELETE FROM"):
+        with db.write() as connection:
+            [plan] = connection.execute(
+                f"EXPLAIN QUERY PLAN {sql} jobs WHERE state = 'failed' AND dedupe_key = 'thumb:1:1'"
+            ).fetchall()
+        assert "jobs_failed_key" in plan["detail"]
 
 
 def test_lanes_have_their_own_workers(db, jobs):

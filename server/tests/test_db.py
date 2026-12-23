@@ -17,6 +17,9 @@ ITEM = """INSERT INTO items(media_type, name, name_sort, taken_at, taken_from, c
 FOLDER = "INSERT INTO folders(name, name_key, path, state) VALUES ('f', 'f', '/f', 'ok')"
 FILE = "INSERT INTO files(item_id, folder_id, rel_path, size, mtime_ns) VALUES (?, ?, 'a', 1, 1)"
 ALBUM = "INSERT INTO albums(name, kind, created_at) VALUES ('a', 'manual', '')"
+ENTRY = """INSERT INTO cache_entries(
+             item_id, revision, kind, profile, state, bytes, reserved_bytes, last_watched_at)
+           VALUES (?, 1, 'hls', '', 'partial', 0, 0, '')"""
 
 
 def count(db, table):
@@ -100,12 +103,26 @@ def test_deleted_ids_are_not_reused(db):
         item = connection.execute(ITEM).lastrowid
         file = connection.execute(FILE, (item, folder)).lastrowid
         album = connection.execute(ALBUM).lastrowid
-        for table in ("files", "items", "albums"):
+        entry = connection.execute(ENTRY, (item,)).lastrowid
+        for table in ("cache_entries", "files", "items", "albums"):
             connection.execute(f"DELETE FROM {table}")
         new_item = connection.execute(ITEM).lastrowid
         assert new_item > item
         assert connection.execute(FILE, (new_item, folder)).lastrowid > file
         assert connection.execute(ALBUM).lastrowid > album
+        assert connection.execute(ENTRY, (new_item,)).lastrowid > entry
+
+
+def test_first_read_of_a_thread_does_not_wait_for_a_writer(db):
+    def read():
+        with db.read() as connection:
+            connection.execute("SELECT count(*) FROM items").fetchone()
+
+    thread = threading.Thread(target=read)
+    with db.write():
+        thread.start()
+        thread.join(5)
+        assert not thread.is_alive()
 
 
 def test_open_again_keeps_the_data(config):

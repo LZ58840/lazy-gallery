@@ -6,7 +6,8 @@
     ffmpeg_input(root, rel_path)          a checked "file:/..." argument. Call it just before ffmpeg starts.
 
 root is folders.path, which had no symlinks when it was added, and rel_path is files.rel_path. If root is
-behind a symlink now, everything in it is outside. open_source() and ffmpeg_input() raise an OSError if the file is gone, cannot be read, is not a regular file, or is outside the source folder.
+behind a symlink now, everything in it is outside. open_source() and ffmpeg_input() raise an OSError if
+the file is gone, cannot be read, is not a regular file, or is outside the source folder.
 To check that a file has not changed, compare file_state(file) with size and mtime_ns of the files row.
 """
 

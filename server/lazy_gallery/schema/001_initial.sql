@@ -39,7 +39,8 @@ CREATE TABLE album_items(
   item_id INTEGER NOT NULL REFERENCES items(id), added_at TEXT NOT NULL,
   PRIMARY KEY(album_id, item_id)) STRICT, WITHOUT ROWID;
 CREATE TABLE cache_entries(
-  id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES items(id),
+  id INTEGER PRIMARY KEY AUTOINCREMENT,     -- it names a folder, which must not be used again
+  item_id INTEGER NOT NULL REFERENCES items(id),
   revision INTEGER NOT NULL,
   kind TEXT NOT NULL,                       -- display | remux | hls
   profile TEXT NOT NULL,
@@ -75,5 +76,6 @@ CREATE INDEX item_tags_by_tag ON item_tags(tag_id, item_id);
 CREATE INDEX album_items_by_item ON album_items(item_id);
 -- At most one queued or running job for each key.
 CREATE UNIQUE INDEX jobs_active_key ON jobs(dedupe_key) WHERE state IN ('queued', 'running');
+CREATE INDEX jobs_failed_key ON jobs(dedupe_key) WHERE state = 'failed';
 -- kind comes first, so that the search for one lane can pass a large backlog of another lane.
 CREATE INDEX jobs_next ON jobs(state, kind, priority, id);

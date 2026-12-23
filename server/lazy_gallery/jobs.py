@@ -12,7 +12,8 @@ A module registers one function for a job kind of KINDS, in create_app() in app.
 
 A handler applies its own result to the database. When it returns, the job row is deleted.
 When it raises, the job runs again, and stays "failed" with the message after MAX_ATTEMPTS.
-Playback jobs fail at the first error. To wait for a cancellation, for example while a child
+An attempt that ends with the server also counts, unless the server was stopped in order.
+Playback jobs and TryLater fail at the first error. To wait for a cancellation, for example while a child
 process runs, use job.cancelled.wait(seconds) or job.cancelled.is_set().
 
 To add or cancel a job, pass the connection of a write transaction. Both take effect after the commit:
@@ -58,6 +59,13 @@ KINDS = {
 }
 
 
+INTERRUPTED = "The server stopped in the middle of this job, more than once. It is not tried again."
+
+
+class TryLater(Exception):
+    """There is no room now. The job fails without another attempt; whoever needs it adds it again."""
+
+
 class Cancelled(Exception):
     """The job was cancelled, or the server is stopping."""
 
@@ -96,6 +104,7 @@ class Jobs:
         self._db = db
         self._handlers: dict[str, Handler] = {}
         self._running: dict[int, Job] = {}
+        self._unfinished: set[int] = set()  # their end could not be saved
         self._stopping = threading.Event()
         self._threads: list[threading.Thread] = []
         # One event for each worker, so that a busy worker cannot take the signal of an idle one.
@@ -148,6 +157,11 @@ class Jobs:
             # Playback sessions do not survive a restart, so their jobs have no use.
             connection.execute(f"DELETE FROM jobs WHERE kind IN ({_marks(playback)})", playback)
             connection.execute(
+                """UPDATE jobs SET state = 'failed', error = ?, finished_at = ?
+                   WHERE state = 'running' AND attempts >= ?""",
+                (INTERRUPTED, utc_now(), MAX_ATTEMPTS),
+            )
+            connection.execute(
                 "UPDATE jobs SET state = 'queued', progress = NULL, started_at = NULL WHERE state = 'running'"
             )
         for lane, count in LANES.items():
@@ -162,8 +176,10 @@ class Jobs:
 
     def stop(self) -> None:
         """Stops the workers. The jobs that were running are queued again."""
-        self._stopping.set()
-        with self._db.write():  # no worker can claim a job now without seeing _stopping
+        # In one transaction, so that a worker sees both or nothing.
+        with self._db.write() as connection:
+            self._stopping.set()
+            connection.execute("UPDATE jobs SET attempts = attempts - 1 WHERE state = 'running'")
             running = list(self._running.values())
         for job in running:
             job.cancelled.set()
@@ -212,11 +228,15 @@ class Jobs:
             error = raised
         try:
             self._finish(job, error)
+        except Exception:  # for example a full disk
+            self._unfinished.add(job.id)
+            raise
         finally:
             del self._running[job.id]
         return True
 
     def _claim(self, kinds: list[str], max_priority: int) -> Job | None:
+        self._repair()
         while kinds:
             # One search for each kind, so that a backlog of another kind costs nothing.
             with self._db.read() as connection:
@@ -235,7 +255,8 @@ class Jobs:
                 if self._stopping.is_set():
                     return None
                 row = connection.execute(
-                    """UPDATE jobs SET state = 'running', started_at = ? WHERE id = ? AND state = 'queued'
+                    """UPDATE jobs SET state = 'running', started_at = ?, attempts = attempts + 1
+                       WHERE id = ? AND state = 'queued'
                        RETURNING kind, dedupe_key, payload""",
                     (utc_now(), found[1]),
                 ).fetchone()
@@ -245,35 +266,52 @@ class Jobs:
                     return job
         return None
 
+    def _repair(self) -> None:
+        """Queues the jobs again whose end could not be saved. Otherwise they would block their keys."""
+        if not self._unfinished:
+            return
+        with self._db.write() as connection:
+            # Another worker can have repaired and claimed one of them already.
+            for job_id in self._unfinished - self._running.keys():
+                connection.execute("DELETE FROM jobs WHERE id = ? AND state = 'cancelled'", (job_id,))
+                connection.execute(
+                    """UPDATE jobs SET state = 'queued', progress = NULL, started_at = NULL
+                       WHERE id = ? AND state = 'running'""",
+                    (job_id,),
+                )
+                self._db.after_commit(lambda job_id=job_id: self._unfinished.discard(job_id))
+            self._db.after_commit(lambda: [self._wake_lane(lane) for lane in LANES])
+
     def _finish(self, job: Job, error: Exception | None) -> None:
         with self._db.write() as connection:
+            # The claim has counted this attempt.
             row = connection.execute("SELECT state, attempts FROM jobs WHERE id = ?", (job.id,)).fetchone()
             if row["state"] == "cancelled":
                 connection.execute("DELETE FROM jobs WHERE id = ?", (job.id,))
                 return
             if error and self._stopping.is_set():  # the stop caused the error, so it does not count
-                self._queue_again(connection, job, row["attempts"])
+                self._queue_again(connection, job)
                 return
-            attempts = row["attempts"] + 1
-            if error and KINDS[job.kind][0] != "playback" and attempts < MAX_ATTEMPTS:
-                log.warning("Job %s failed, attempt %d: %s", job.key, attempts, error)
-                self._queue_again(connection, job, attempts)
+            final = isinstance(error, TryLater) or KINDS[job.kind][0] == "playback"
+            if error and not final and row["attempts"] < MAX_ATTEMPTS:
+                log.warning("Job %s failed, attempt %d: %s", job.key, row["attempts"], error)
+                self._queue_again(connection, job)
                 return
             # The new result replaces an earlier failure of the same job.
             connection.execute("DELETE FROM jobs WHERE state = 'failed' AND dedupe_key = ?", (job.key,))
             if error:
                 log.error("Job %s failed", job.key, exc_info=error)
                 connection.execute(
-                    "UPDATE jobs SET state = 'failed', error = ?, attempts = ?, finished_at = ? WHERE id = ?",
-                    (str(error) or type(error).__name__, attempts, utc_now(), job.id),
+                    "UPDATE jobs SET state = 'failed', error = ?, finished_at = ? WHERE id = ?",
+                    (str(error) or type(error).__name__, utc_now(), job.id),
                 )
             else:
                 connection.execute("DELETE FROM jobs WHERE id = ?", (job.id,))
 
-    def _queue_again(self, connection: sqlite3.Connection, job: Job, attempts: int) -> None:
+    def _queue_again(self, connection: sqlite3.Connection, job: Job) -> None:
         connection.execute(
-            "UPDATE jobs SET state = 'queued', attempts = ?, progress = NULL, started_at = NULL WHERE id = ?",
-            (attempts, job.id),
+            "UPDATE jobs SET state = 'queued', progress = NULL, started_at = NULL WHERE id = ?",
+            (job.id,),
         )
         self._db.after_commit(lambda: self._wake_lane(KINDS[job.kind][0]))
 
