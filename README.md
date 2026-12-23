@@ -10,23 +10,33 @@ slideshows. It never changes your media files.
 ## Install and run
 
 You need Linux, [Nix](https://nixos.org/download/) and [heph](https://hephbuild.github.io/), in the
-version that `.hephconfig` names. heph supplies all other tools.
+version that `.hephconfig` names. heph supplies all other tools. Run this command in the folder of this
+file. The first start takes some minutes, because heph gets the tools.
 
 ```sh
 heph run //:serve -- --home ~/.local/share/lazy-gallery
 ```
 
-The option `--home` names the *app home*, the folder for the database, thumbnails, converted videos
-and backups. It must be on a local disk. There is no default. Run only one server for each app home.
-The server creates or updates the database when it starts. To keep converted videos on a bigger disk,
-replace the folder `cache` in the app home with a link to a new or empty folder there.
+Open `http://<name or address of the machine>:8420` on any device in your network. Go to *Folders* and
+add the folders with your photos and videos. They appear in the library while the scan runs. Ctrl-C
+stops the server.
 
-Open `http://<name or address of the machine>:8420` on any device in your network. Ctrl-C stops the
-server.
+## The app home
+
+The option `--home` names the *app home*, the folder for the database, thumbnails, converted videos
+and backups. There is no default. The server creates the folder and the database. The app home must be
+on a local disk. Run only one server for each app home.
+
+To put converted videos on a bigger disk, stop the server and replace the folder `cache` in the app
+home with a link to a new or empty folder there. You can do the same with `thumbs` and `backups`. Two app
+homes must not share such a folder. The server refuses to start if a folder belongs to another app home.
+
+To move the app home, stop the server, move the folder and start with the new `--home`. If a folder in
+it is a link, the server then names a file and the line that you must change in it.
 
 ## Settings
 
-Copy `config.example.toml` to `config.toml` in the app home. It explains every setting. Restart the
+To change a setting, copy `config.example.toml` to `config.toml` in the app home. It explains every setting. Restart the
 server after a change. The options `--host` and `--port` replace `bind` and `port`.
 
 The server refuses a client that is not in the home network or a VPN, and a host name that it does
@@ -37,29 +47,42 @@ forwarded-address headers. The proxy must then refuse foreign clients itself.
 
 ## Backup and restore
 
-Each day the server copies the database to `backups/` in the app home and keeps the newest 7 copies.
-A copy holds the tags, albums and source folders. It does not hold your media files. The copies are
-on the same disk as the database, so also copy them to another disk.
+The server copies the database to `backups` in the app home. It does this soon after a change, at most
+once in an hour, and when it stops. There is one copy for each day, with the last state of that day. The
+server keeps the newest 7 copies. It makes no copy while the library is empty.
 
-To restore a copy, stop the server first. Set the two values and run these commands:
+A copy holds the tags, albums and source folders. It does not hold your media files. The copies are on
+the same disk as the database, so also copy them to another disk, or make `backups` a link to a folder
+on another disk.
+
+To restore a copy, stop the server first. `ls ~/.local/share/lazy-gallery/backups` shows the days. Set
+`home` and `day`, and run all of these commands together:
 
 <!-- restore -->
 ```sh
+(
+set -eu
 home=~/.local/share/lazy-gallery
 day=2026-01-31
 
 test -f "$home/backups/gallery-$day.db"
 old="$home/before-restore-$(date +%Y%m%d-%H%M%S)"
 mkdir "$old"
-for name in gallery.db gallery.db-wal gallery.db-shm thumbs cache; do
+for name in gallery.db gallery.db-wal gallery.db-shm; do
   if [ -e "$home/$name" ]; then mv "$home/$name" "$old/"; fi
 done
+rm -rf "$home"/thumbs/[0-9]*
 cp "$home/backups/gallery-$day.db" "$home/gallery.db"
+)
 ```
 
 Always move `gallery.db-wal` away together with `gallery.db`. SQLite can otherwise damage the restored
-database. The server makes thumbnails and converted videos again. Clear the browser cache if a wrong
-thumbnail appears. When everything works, delete the `before-restore` folder.
+database. The commands delete the thumbnails, and the next start deletes the converted videos, because
+they can belong to other items now. The server makes them again. Links to other disks stay as they are.
+If you lost the whole app home, make these links again before the next start.
+
+Clear the browser cache if a wrong thumbnail appears. When everything works, delete the `before-restore`
+folder.
 
 ## Development
 
@@ -79,6 +102,6 @@ the command at the top of that file.
 To test the HLS player of the browser itself, for example on an iPad, add `native=1` to the address of a
 video, as in `/item/5?native=1`. The page then does not use hls.js.
 
-These commands use the app home and the ports in `.env`. They refuse to use the real library in
+The commands above use the app home and the ports in `.env`. They refuse to use the real library in
 `~/.local/share/lazy-gallery`. Only `//:serve` with `--home` opens it. `//:dev` and `//:serve` use the
 same port, so run one at a time. `//:dev` listens only on this machine.

@@ -29,11 +29,21 @@ def add(db, name):
         db.content_changed()
 
 
-def test_restore_backup(config):
-    """Runs the restore commands of the README."""
+def restore_steps(config):
+    """The commands of the README, with the home of the test."""
     steps = re.search(r"<!-- restore -->\n```sh\n(.*?)```", README.read_text(), re.DOTALL)[1]
     steps = re.sub(r"^home=.*$", f"home='{config.home}'", steps, flags=re.MULTILINE)
-    steps = re.sub(r"^day=.*$", f"day={DAY}", steps, flags=re.MULTILINE)
+    return re.sub(r"^day=.*$", f"day={DAY}", steps, flags=re.MULTILINE)
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_restore_backup(config, tmp_path, linked):
+    """Runs the restore commands of the README."""
+    for folder in (config.backups, config.thumbs, config.cache):
+        if linked:
+            (tmp_path / "disk" / folder.name).mkdir(parents=True)
+            folder.symlink_to(tmp_path / "disk" / folder.name)
+        claim_folder(folder)
     db = Database(config.database)
     add(db, "old")
     make_backup(db, config.backups, DAY)
@@ -46,18 +56,31 @@ def test_restore_backup(config):
     assert left
     db.close()
     log.write_bytes(left)
-    config.thumbs.mkdir()
-    (config.thumbs / "1.webp").touch()
+    for file in (config.thumbs / "0/1-1.webp", config.cache / "entry-1/video.mp4"):
+        file.parent.mkdir()
+        file.touch()
 
-    subprocess.run(["bash", "-eu", "-c", steps], check=True)
+    subprocess.run(["bash", "-c", restore_steps(config)], check=True)
 
-    restored = Database(config.database)
-    assert names(restored) == [["old"], ["old"]]
-    restored.close()
-    assert not config.thumbs.exists()
+    app = create_app(config)
+    with TestClient(app):
+        assert names(app.state.db) == [["old"], ["old"]]
+    # The ids can get other contents, so no picture and no video of the old database is left.
+    for folder in (config.thumbs, config.cache):
+        assert [file.name for file in folder.iterdir()] == [MARKER]
+        assert folder.is_symlink() == linked
     kept = Database(next(config.home.glob("before-restore*/gallery.db")))
     assert names(kept) == [["new"], ["old", "new"]]
     kept.close()
+
+
+def test_restore_of_a_day_without_a_copy_changes_nothing(config):
+    db = Database(config.database)
+    add(db, "a")
+    db.close()
+    before = sorted(config.home.rglob("*"))
+    assert subprocess.run(["bash", "-c", restore_steps(config)]).returncode != 0
+    assert sorted(config.home.rglob("*")) == before
 
 
 def test_newest_copies_are_kept(db, config):
