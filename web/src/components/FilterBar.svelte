@@ -1,7 +1,7 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity'
   import { errorText, getFolderTree, saveView, type Order, type SortKey } from '../api'
-  import { countActive, readControls, withoutPair, withSort, withValues } from '../filter'
+  import { countActive, readControls, withoutTag, withSort, withValues } from '../filter'
   import { plural } from '../lib/format'
   import { navigate, startShow } from '../router'
   import { refreshStatus } from '../lib/status'
@@ -195,7 +195,7 @@
     <ul class="labels" aria-label="More filters">
       {#each controls.tags as { key, value } (key + value)}
         <li>
-          <button type="button" onclick={() => show(withoutPair(search, key, value))}>
+          <button type="button" onclick={() => show(withoutTag(search, key, value))}>
             <span class="visually-hidden">Remove filter</span><span class="muted">{LABELS[key]}</span>
             <span class="name">{value}</span><Icon name="close" size={14} />
           </button>

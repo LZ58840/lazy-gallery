@@ -1,5 +1,6 @@
 // Reads and writes the filter controls. The server alone decides which items match.
 import type { MediaType, Order, SortKey } from './api'
+import { tagKey } from './lib/tags'
 
 export type Pair = [key: string, value: string]
 
@@ -38,6 +39,9 @@ function isDay(text: string): boolean {
   return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(text)
 }
 
+const isSameTag = (a: { key: string; value: string }, b: { key: string; value: string }) =>
+  a.key === b.key && tagKey(a.value) === tagKey(b.value)
+
 export function readControls(search: string): Controls {
   const pairs = parsePairs(search)
   // As on the server, the first valid value counts.
@@ -56,7 +60,8 @@ export function readControls(search: string): Controls {
     missing: oneOf('missing', '1') !== null,
     tags: pairs
       .filter(([key, value]) => RULES.includes(key) && value.trim())
-      .map(([key, value]) => ({ key: key as TagRule, value })),
+      .map(([key, value]) => ({ key: key as TagRule, value }))
+      .filter((tag, i, tags) => i === tags.findIndex((other) => isSameTag(other, tag))),
   }
 }
 
@@ -67,13 +72,14 @@ export function withValues(search: string, values: Record<string, string | null>
   return toQuery([...kept, ...added])
 }
 
-export const withoutPair = (search: string, key: string, value: string) =>
-  toQuery(parsePairs(search).filter(([k, v]) => k !== key || v !== value))
+/** Removes a tag, in all its spellings. */
+export const withoutTag = (search: string, key: TagRule, value: string) =>
+  toQuery(parsePairs(search).filter(([k, v]) => !isSameTag({ key: k, value: v }, { key, value })))
 
 /** Gives a tag another rule, adds it (`from` is null) or removes it (`to` is null). */
 export function withTag(search: string, name: string, from: TagRule | null, to: TagRule | null): string {
-  const pairs = parsePairs(from ? withoutPair(search, from, name) : search)
-  if (to && !pairs.some(([key, value]) => key === to && value === name)) pairs.push([to, name])
+  const pairs = parsePairs(from ? withoutTag(search, from, name) : search)
+  if (to && !pairs.some(([key, value]) => isSameTag({ key, value }, { key: to, value: name }))) pairs.push([to, name])
   return toQuery(pairs)
 }
 

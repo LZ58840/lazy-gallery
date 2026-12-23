@@ -106,3 +106,17 @@ test('an unknown page offers the library', async ({ page, gallery }) => {
   await page.getByRole('link', { name: 'Open the library' }).click()
   await expect(tiles(page)).toHaveCount(3)
 })
+
+test('a tag that is twice in the address is one filter', async ({ page, gallery }) => {
+  gallery.photos('one', 2)
+  await gallery.add('one')
+  await gallery.api('POST', '/api/items/tags', { item_ids: [await gallery.id('0000.jpg')], add: ['beach'] })
+  await page.goto(`${gallery.url}/?tag=beach&tag=beach&tag=%20Beach`)
+  await expect(tiles(page)).toHaveCount(1)
+  await page.getByRole('button', { name: '1 tag' }).click()
+  await expect(page.getByRole('list', { name: 'Chosen tags' }).getByRole('listitem')).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await page.getByRole('list', { name: 'More filters' }).getByRole('button').click()
+  await expect(page).toHaveURL(`${gallery.url}/`)
+  await expect(tiles(page)).toHaveCount(2)
+})
