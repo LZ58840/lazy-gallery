@@ -21,6 +21,9 @@ Open `http://<name or address of the machine>:8420` on any device in your networ
 add the folders with your photos and videos. They appear in the library while the scan runs. Ctrl-C
 stops the server.
 
+Over plain `http` the page cannot keep the screen on, so the screen can turn off in a slideshow of photos:
+set a longer auto-lock time on the device.
+
 ## The app home
 
 The option `--home` names the *app home*, the folder for the database, thumbnails, converted videos
