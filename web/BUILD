@@ -89,14 +89,18 @@ SPECS = {
         "media": True,
     },
     "escaping": {},
-    "filters": {
-        "fixtures": ["direct"],
-    },
+    "filters": {"fixtures": ["direct"]},
     "folders": {},
     "grid": {},
     "layout": {},
     "playback": {
-        "fixtures": ["direct", "remux", "mpeg4", "mpeg2_long", "edge_frame"],
+        "fixtures": [
+            "direct",
+            "remux",
+            "mpeg4",
+            "mpeg2_long",
+            "edge_frame",
+        ],
         "media": True,
     },
     "scan": {},
@@ -110,9 +114,7 @@ SPECS = {
     },
     "tags": {},
     "url": {},
-    "viewer": {
-        "fixtures": ["photos"],
-    },
+    "viewer": {"fixtures": ["photos"]},
 }
 
 # Timing gates. Their targets are in //bench.

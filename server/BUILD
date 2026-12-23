@@ -85,9 +85,7 @@ TESTS = {
     "test_albums": {"srcs": SERVER},
     "test_backup": {"srcs": DB + ["README.md"]},
     "test_build_rules": {"srcs": ["scripts/check_build_rules.py"]},
-    "test_cache": {
-        "srcs": DB + CACHE + ["server/lazy_gallery/media/__init__.py"],
-    },
+    "test_cache": {"srcs": DB + CACHE + ["server/lazy_gallery/media/__init__.py"]},
     "test_db": {"srcs": DB + ["config.example.toml"]},
     "test_dev_home": {"srcs": ["scripts/check_dev_home.py"]},
     "test_environment": {
@@ -156,7 +154,14 @@ TESTS = {
     "test_security": {"srcs": SERVER},
     "test_source_readonly": {
         "srcs": SERVER,
-        "fixtures": ["copies", "direct", "hostile", "mpeg4", "photos", "remux"],
+        "fixtures": [
+            "copies",
+            "direct",
+            "hostile",
+            "mpeg4",
+            "photos",
+            "remux",
+        ],
         "labels": ["media"],
         "tools": ["//tools:ffmpeg"],
     },

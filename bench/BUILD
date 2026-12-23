@@ -47,7 +47,10 @@ target(
         file("scripts/bench_query.py", abs = True),
     ],
     tools = ["//tools:ffmpeg"],
-    resources = {"cpu": heph.core.resource("cpu"), "exclusive": 1},
+    resources = {
+        "cpu": heph.core.resource("cpu"),
+        "exclusive": 1,
+    },
     timeout = "20m",
     run = PYTHON + """
 exec 9>/tmp/lazy-gallery-gate.lock; /usr/bin/flock 9
@@ -64,7 +67,11 @@ target(
     deps = [
         ":seed_100k",
         file("web/e2e/scale.spec.ts", abs = True),
-        glob("web/e2e/**/*.ts", exclude = ["web/e2e/**/*.spec.ts"], abs = True),
+        glob(
+            "web/e2e/**/*.ts",
+            exclude = ["web/e2e/**/*.spec.ts"],
+            abs = True,
+        ),
         file("web/package.json", abs = True),
         file("web/tsconfig.json", abs = True),
         file("web/playwright.config.ts", abs = True),
@@ -81,7 +88,10 @@ target(
         "//tools:fonts",
         "//tools:chromium",
     ],
-    resources = {"cpu": heph.core.resource("cpu"), "exclusive": 1},
+    resources = {
+        "cpu": heph.core.resource("cpu"),
+        "exclusive": 1,
+    },
     timeout = "20m",
     run = BROWSER + """
 exec 9>/tmp/lazy-gallery-gate.lock; /usr/bin/flock 9
@@ -101,7 +111,11 @@ target(
     labels = ["gate"],
     deps = [
         file("web/e2e/playback.timing.spec.ts", abs = True),
-        glob("web/e2e/**/*.ts", exclude = ["web/e2e/**/*.spec.ts"], abs = True),
+        glob(
+            "web/e2e/**/*.ts",
+            exclude = ["web/e2e/**/*.spec.ts"],
+            abs = True,
+        ),
         file("web/package.json", abs = True),
         file("web/tsconfig.json", abs = True),
         file("web/playwright.config.ts", abs = True),
@@ -119,7 +133,10 @@ target(
         "//tools:fonts",
         "//tools:chromium",
     ],
-    resources = {"cpu": heph.core.resource("cpu"), "exclusive": 1},
+    resources = {
+        "cpu": heph.core.resource("cpu"),
+        "exclusive": 1,
+    },
     timeout = "20m",
     run = BROWSER + """
 exec 9>/tmp/lazy-gallery-gate.lock; /usr/bin/flock 9
