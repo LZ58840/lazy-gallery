@@ -1,6 +1,7 @@
 """Starts the server: python -m lazy_gallery --home <folder>"""
 
 import argparse
+import contextlib
 import errno
 import os
 import socket
@@ -87,7 +88,9 @@ def main() -> None:
         return
     app = start(config, options.dist)
     print_addresses(sockets)
-    uvicorn.Server(uvicorn.Config(app, **settings)).run(sockets)
+    # After Ctrl-C, uvicorn shuts down in order and then raises this.
+    with contextlib.suppress(KeyboardInterrupt):
+        uvicorn.Server(uvicorn.Config(app, **settings)).run(sockets)
 
 
 def start(config: Config, dist: Path | None) -> FastAPI:

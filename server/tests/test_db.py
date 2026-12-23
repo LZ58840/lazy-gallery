@@ -1,11 +1,15 @@
+import dataclasses
 import gc
+import shutil
 import sqlite3
 import threading
+import tomllib
+from pathlib import Path
 
 import pytest
 
 from lazy_gallery import db as db_module
-from lazy_gallery.config import ConfigError, load_config
+from lazy_gallery.config import Config, ConfigError, load_config
 from lazy_gallery.db import Database
 
 ITEM = """INSERT INTO items(media_type, name, name_sort, taken_at, taken_from, created_at)
@@ -153,6 +157,13 @@ def test_config_file(config):
     )
     loaded = load_config(config.home)
     assert (loaded.port, loaded.allowed_hosts) == (9000, ("nas",))
+
+
+def test_example_config_shows_the_defaults(config):
+    shutil.copy(Path(__file__).parents[2] / "config.example.toml", config.home / "config.toml")
+    assert load_config(config.home) == config
+    text = (config.home / "config.toml").read_text()
+    assert set(tomllib.loads(text)) == {field.name for field in dataclasses.fields(Config)} - {"home"}
 
 
 @pytest.mark.parametrize(

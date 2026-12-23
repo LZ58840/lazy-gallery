@@ -1,0 +1,29 @@
+# Settings of Lazy Gallery. Copy this file to config.toml in the app home and change what you need.
+# Every value here is the default. Restart the server after a change.
+# The source folders are not here. Add them on the page /folders.
+
+# The server listens on these addresses. "0.0.0.0" is every IPv4 address and "::" every IPv6 address.
+bind = ["0.0.0.0", "::"]
+port = 8420
+
+# Other names for this machine, for example ["gallery.example.net"].
+# IP addresses, localhost, the host name and the host name with .local always work.
+allowed_hosts = []
+
+# Other client addresses, for example ["2001:db8:1:2::/64"].
+# The home network and VPN addresses always work. Read the warning in README.md first.
+allowed_clients = []
+
+# Minutes between two scans of the source folders.
+scan_interval_minutes = 60
+
+# Limit for converted videos and photos, in GB. A video that is playing can use the grace on top
+# of the limit. 0 turns the grace off.
+cache_limit_gb = 50
+cache_grace_gb = 20
+
+# Seconds for each photo in a slideshow.
+slideshow_seconds = 5
+
+# The ffmpeg video encoder.
+encoder = "libx264"

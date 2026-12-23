@@ -62,6 +62,82 @@ echo ok > "$OUT"
     cache = False,
 )
 
+# Commands on the live files. They use the app home and the ports in .env.
+# check_dev_home.py refuses the real library.
+DEV = """
+set -eu
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$HEPH_ROOT/server:$WORKSPACE_ROOT/third_party/py/site"
+py="$WORKSPACE_ROOT/tools/python/bin/python3"
+use_dev_home() {
+  unset LAZY_GALLERY_HOME
+  if [ -f "$HEPH_ROOT/.env" ]; then set -a; . "$HEPH_ROOT/.env"; set +a; fi
+  "$py" "$HEPH_ROOT/scripts/check_dev_home.py"
+}
+"""
+
+PYTHON_DEPS = ["//tools:python", "//third_party/py:site"]
+
+# The server restarts after a change in the Python code, and the page updates itself.
+# Both listen only on this machine, because the server cannot see the real client behind Vite.
+target(
+    name = "dev",
+    entrypoint = True,
+    workdir = "tree_root",
+    deps = PYTHON_DEPS + ["//web:node_modules", ":sandbox_parents"],
+    tools = ["//tools:node", "//tools:ffmpeg"],
+    run = DEV + """
+use_dev_home
+trap 'kill $(jobs -p) 2>/dev/null; wait' EXIT
+trap 'exit 130' INT TERM HUP
+"$py" -m lazy_gallery --reload --host 127.0.0.1 --port "$LG_API_PORT" &
+(cd web && exec node node_modules/vite/bin/vite.js --host 127.0.0.1 --port "$LG_PORT" --strictPort) &
+wait -n
+""",
+)
+
+# The built page and the real server. Only --home on the command line can open the real library:
+# heph run //:serve -- --home <folder>
+target(
+    name = "serve",
+    entrypoint = True,
+    args = True,
+    workdir = "tree_root",
+    deps = PYTHON_DEPS + ["//web:build"],
+    tools = ["//tools:ffmpeg"],
+    run = DEV + """
+case " $* " in
+  *" --home "* | *" --home="*) ;;
+  *) use_dev_home; set -- --home "$LAZY_GALLERY_HOME" --port "$LG_PORT" "$@" ;;
+esac
+exec "$py" -m lazy_gallery --dist "$WORKSPACE_ROOT/web/dist" "$@"
+""",
+)
+
+target(
+    name = "migrate",
+    entrypoint = True,
+    workdir = "tree_root",
+    deps = PYTHON_DEPS,
+    run = DEV + """
+use_dev_home
+exec "$py" -m lazy_gallery.db "$LAZY_GALLERY_HOME"
+""",
+)
+
+SAMPLES = ["photos", "direct", "remux", "copies"]
+
+target(
+    name = "seed_dev",
+    entrypoint = True,
+    workdir = "tree_root",
+    deps = PYTHON_DEPS + ["//fixtures:" + family for family in SAMPLES],
+    run = DEV + """
+use_dev_home
+cd "$WORKSPACE_ROOT/fixtures"
+exec "$py" "$HEPH_ROOT/scripts/seed_dev.py" "$LAZY_GALLERY_HOME" "$HEPH_ROOT/.local/media" %s
+""" % " ".join(SAMPLES),
+)
+
 # Lock files: heph run //:uv -- add <package>
 target(
     name = "uv",

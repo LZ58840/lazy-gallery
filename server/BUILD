@@ -70,8 +70,10 @@ SERVER = [
 #   labels    "unit" or "media"
 #   deps, tools  other targets
 TESTS = {
+    "test_backup": {"srcs": DB + ["README.md"]},
     "test_build_rules": {"srcs": ["scripts/check_build_rules.py"]},
-    "test_db": {"srcs": DB},
+    "test_db": {"srcs": DB + ["config.example.toml"]},
+    "test_dev_home": {"srcs": ["scripts/check_dev_home.py"]},
     "test_environment": {
         "deps": ["//third_party/py:site"],
         "tools": ["//tools:ffmpeg"],

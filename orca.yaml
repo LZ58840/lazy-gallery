@@ -53,7 +53,8 @@ scripts:
     # Dependencies. All cache hits when another worktree has built them.
     heph run //:warm
 
-    # Database: M1 adds "heph run --raw //:migrate" here, with the first migration.
+    # Database.
+    heph run --raw //:migrate
 
     du -sh "$main/.heph" || true   # files can disappear while it counts
 
