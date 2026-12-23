@@ -9,7 +9,7 @@ from pydantic import Field
 
 from ..db import BATCH
 from ..errors import ApiError
-from ..jobs import URGENT, Jobs
+from ..jobs import URGENT, Jobs, stopped_the_server
 from .item_files import current_item
 
 MAX_NAME = 100
@@ -49,6 +49,7 @@ def hash_soon(connection: sqlite3.Connection, jobs: Jobs, item_ids: Collection[i
             "SELECT revision FROM items WHERE id = ? AND content_hash IS NULL AND missing_since IS NULL",
             (item_id,),
         ).fetchone()
-        if item:
+        key = item and f"hash:{item_id}:{item['revision']}"
+        if key and not stopped_the_server(connection, key):
             payload = {"item_id": item_id, "revision": item["revision"]}
-            jobs.enqueue(connection, "hash", f"hash:{item_id}:{item['revision']}", payload, priority)
+            jobs.enqueue(connection, "hash", key, payload, priority)

@@ -731,6 +731,21 @@ def test_follow_up_scan_is_asked_for_at_the_end(library):
     assert ended == [True]
 
 
+def test_file_that_stopped_the_server_is_not_hashed_when_it_returns(library):
+    library.add("a")
+    library.write("a/x.jpg", "x")
+    library.write("a/other.jpg", "other")
+    library.scan()
+    library.run(
+        "UPDATE jobs SET state = 'failed', error = ?, finished_at = '2099-01-01T00:00:00Z'", scan.INTERRUPTED
+    )
+    library.move("a/x.jpg", "x.jpg")
+    library.scan()
+    library.move("x.jpg", "a/x.jpg")
+    library.scan()
+    assert library.rows("SELECT kind FROM jobs WHERE state = 'queued'") == []
+
+
 def test_unreadable_file_is_not_retried_at_each_scan(library, monkeypatch):
     runs = []
 

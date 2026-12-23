@@ -16,7 +16,7 @@ from starlette.responses import FileResponse, Response
 from .. import query
 from ..db import utc_now
 from ..errors import ApiError
-from ..jobs import INTERRUPTED, KINDS, MAX_ATTEMPTS, URGENT
+from ..jobs import INTERRUPTED, KINDS, URGENT
 from ..library.item_files import current_item, open_first, present_files
 from ..library.metadata import main_streams, original_type, remux_type, served_type
 from ..media.ranges import file_response
@@ -298,17 +298,12 @@ def _not_ready(
         if not present_files(connection, item_id):
             return _unreadable()
     failed = _enqueue(request, kind, item_id, revision, priority)
-    if failed and _had_no_room(failed):
+    if failed and failed["try_later"]:
         pause = str(int(NO_ROOM_PAUSE.total_seconds()))
         return ApiError(503, "no_room", failed["error"], headers={"Retry-After": pause})
     if failed:
         return ApiError(404, "cannot_be_made", failed["error"])
     return ApiError(503, "not_ready", "The picture is not ready yet.", headers={"Retry-After": "2"})
-
-
-def _had_no_room(failed: sqlite3.Row) -> bool:
-    """See TryLater in jobs.py. Every other failure of these kinds comes after the last attempt."""
-    return failed["attempts"] < MAX_ATTEMPTS
 
 
 def _enqueue(
@@ -325,13 +320,15 @@ def _enqueue(
             "SELECT priority FROM jobs WHERE dedupe_key = ? AND state IN ('queued', 'running')", (key,)
         ).fetchone()
         failed = connection.execute(
-            "SELECT error, attempts, finished_at FROM jobs WHERE state = 'failed' AND dedupe_key = ?", (key,)
+            """SELECT error, finished_at, json_extract(payload, '$.try_later') AS try_later
+               FROM jobs WHERE state = 'failed' AND dedupe_key = ?""",
+            (key,),
         ).fetchone()
     if active and active["priority"] <= (KINDS[kind][1] if priority is None else priority):
         return None
     if failed and not active:
         age = datetime.datetime.now(datetime.UTC) - datetime.datetime.fromisoformat(failed["finished_at"])
-        pause = NO_ROOM_PAUSE if _had_no_room(failed) else FAILED_JOB_PAUSE
+        pause = NO_ROOM_PAUSE if failed["try_later"] else FAILED_JOB_PAUSE
         if age < pause or failed["error"] == INTERRUPTED:
             return failed
     with state.db.write() as connection:

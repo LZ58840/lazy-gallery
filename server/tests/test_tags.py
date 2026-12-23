@@ -1,5 +1,7 @@
 import pytest
 
+from lazy_gallery.jobs import INTERRUPTED
+
 OLD = 9001  # the id of a merged item
 
 
@@ -91,6 +93,28 @@ def test_edit_with_redirected_id(client, items):
     assert [item["id"] for item in found] == [items[2], items[0]]
     assert change(client, [OLD], remove=["x"]).json() == {"updated": 1, "ids": {str(OLD): items[2]}}
     assert tags(client) == {"x": 1}
+
+
+def test_a_hash_that_stopped_the_server_is_not_queued_again(client, db, items):
+    with db.write() as connection:
+        connection.execute(
+            """INSERT INTO jobs(kind, dedupe_key, priority, payload, state, error, attempts, created_at)
+               VALUES ('hash', ?, 30, '{}', 'failed', ?, 3, '')""",
+            (f"hash:{items[0]}:1", INTERRUPTED),
+        )
+    change(client, items[:2], add=["x"])
+
+    def queued():
+        with db.read() as connection:
+            return [
+                row["dedupe_key"] for row in connection.execute("SELECT * FROM jobs WHERE state = 'queued'")
+            ]
+
+    assert queued() == [f"hash:{items[1]}:1"]
+    with db.write() as connection:  # the file was changed
+        connection.execute("UPDATE items SET revision = 2 WHERE id = ?", (items[0],))
+    change(client, items[:1], add=["y"])
+    assert queued() == [f"hash:{items[1]}:1", f"hash:{items[0]}:2"]
 
 
 def test_changed_items_are_hashed_sooner(client, db):

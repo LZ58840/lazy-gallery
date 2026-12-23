@@ -425,7 +425,10 @@ def test_picture_that_stopped_the_server_is_not_made_again(client, library, db, 
     assert client.get(url).status_code == 404
 
 
-def test_full_cache_delays_a_display_copy_only_shortly(client, add_item, db, app, run_jobs, monkeypatch):
+@pytest.mark.parametrize("attempts", [0, 2])  # after 2 crashes, the full cache meets the last attempt
+def test_full_cache_delays_a_display_copy_only_shortly(
+    client, add_item, db, app, run_jobs, monkeypatch, attempts
+):
     runs = []
     cache = app.state.playback._cache
 
@@ -436,6 +439,7 @@ def test_full_cache_delays_a_display_copy_only_shortly(client, add_item, db, app
     monkeypatch.setattr(cache, "make_room", full)
     url = f"/api/items/{add_item(FIXTURES / 'photos/photo.heic')}/display"
     client.get(url)
+    write(db, "UPDATE jobs SET attempts = ?", attempts)
     run_jobs(app.state.jobs)
     assert len(runs) == 1
     monkeypatch.undo()

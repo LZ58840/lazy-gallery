@@ -65,6 +65,14 @@ KINDS = {
 INTERRUPTED = "The server stopped in the middle of this job, more than once. It is not tried again."
 
 
+def stopped_the_server(connection: sqlite3.Connection, key: str) -> bool:
+    """Do not add this job again. Another revision of the item has another key."""
+    row = connection.execute(
+        "SELECT error FROM jobs WHERE state = 'failed' AND dedupe_key = ?", (key,)
+    ).fetchone()
+    return row is not None and row["error"] == INTERRUPTED
+
+
 class TryLater(Exception):
     """There is no room now. The job fails without another attempt; whoever needs it adds it again."""
 
@@ -325,6 +333,11 @@ class Jobs:
                     "UPDATE jobs SET state = 'failed', error = ?, finished_at = ? WHERE id = ?",
                     (str(error) or type(error).__name__, utc_now(), job.id),
                 )
+                if isinstance(error, TryLater):  # whoever needs the job finds this mark
+                    connection.execute(
+                        "UPDATE jobs SET payload = json_set(payload, '$.try_later', 1) WHERE id = ?",
+                        (job.id,),
+                    )
             else:
                 connection.execute("DELETE FROM jobs WHERE id = ?", (job.id,))
 

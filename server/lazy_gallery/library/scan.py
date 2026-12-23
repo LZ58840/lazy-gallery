@@ -25,7 +25,7 @@ from posixpath import basename
 
 from ..config import Config
 from ..db import BATCH, Database, utc_now
-from ..jobs import INTERRUPTED, Job, Jobs
+from ..jobs import INTERRUPTED, Job, Jobs, stopped_the_server
 from ..media.thumbs import delete_thumbs
 from .identity import (
     File,
@@ -108,8 +108,8 @@ def queue_work(connection: sqlite3.Connection, jobs: Jobs, item_id: int) -> None
         (item_id,),
     ).fetchone()
     for kind in ("probe", "thumb", "hash"):
-        if item[kind]:
-            key = f"{kind}:{item_id}:{item['revision']}"
+        key = f"{kind}:{item_id}:{item['revision']}"
+        if item[kind] and not stopped_the_server(connection, key):
             jobs.enqueue(connection, kind, key, {"item_id": item_id, "revision": item["revision"]})
 
 
