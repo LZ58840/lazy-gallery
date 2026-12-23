@@ -1,5 +1,5 @@
 import type { Locator } from '@playwright/test'
-import { expect, expectPlace, placeOf, test, visibleNames } from './gallery'
+import { expect, expectPlace, placeOf, scrollPage, test, visibleNames } from './gallery'
 
 async function swipe(stage: Locator, distance: number) {
   await stage.evaluate((node, distance) => {
@@ -72,8 +72,7 @@ test('Escape and Back return to the grid at the same place', async ({ page, gall
   await gallery.add('many')
   await page.goto(`${gallery.url}/?type=photo`)
   await expect(page.getByText('500 items')).toBeVisible()
-  await page.evaluate(() => scrollTo(0, 3000))
-  await expect.poll(() => page.locator('.plain').count()).toBe(0)
+  await scrollPage(page, { top: 3000 })
   const name = (await visibleNames(page))[14]!
   const place = await placeOf(page, name)
   for (const leave of [() => page.keyboard.press('Escape'), () => page.goBack()]) {

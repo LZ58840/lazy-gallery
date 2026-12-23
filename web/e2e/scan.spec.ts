@@ -1,6 +1,6 @@
 import { renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, expectPlace, placeOf, test, tiles, visibleNames } from './gallery'
+import { expect, expectPlace, placeOf, scrollPage, test, tiles, visibleNames } from './gallery'
 
 test('Scan now shows a new file', async ({ page, gallery }) => {
   gallery.photo('one/a.jpg')
@@ -19,8 +19,7 @@ test('new files appear without a reload and do not move the grid', async ({ page
   await gallery.add('one')
   await page.goto(gallery.url)
   await expect(page.getByText('400 items')).toBeVisible()
-  await page.evaluate(() => scrollTo(0, 2000))
-  await expect.poll(() => page.locator('.plain').count()).toBe(0)
+  await scrollPage(page, { top: 2000 })
   const name = (await visibleNames(page))[0]!
   const place = await placeOf(page, name)
   // One complete row, so that the columns stay the same too.
@@ -29,7 +28,7 @@ test('new files appear without a reload and do not move the grid', async ({ page
   await gallery.scan()
   await expect(page.getByText(`${400 + columns} items`)).toBeVisible({ timeout: 20_000 })
   await expectPlace(page, name, place)
-  await page.evaluate(() => scrollTo(0, 0))
+  await scrollPage(page, { top: 0 })
   await expect(page.getByRole('link', { name: 'new-0.jpg,' })).toBeVisible()
 })
 

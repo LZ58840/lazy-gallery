@@ -1,4 +1,4 @@
-import { expect, expectPlace, placeOf, test, tiles, visibleNames } from './gallery'
+import { expect, expectPlace, placeOf, scrollPage, test, tiles, visibleNames } from './gallery'
 
 test('two source folders with subfolders are one grid', async ({ page, gallery }) => {
   gallery.photo('one/2024/may/a.jpg', '2024-05-03T10:00:00Z')
@@ -42,7 +42,7 @@ test('scrolling loads pages in both directions, without gaps and with few cells'
   expect(seen.size).toBe(900)
 
   // Now begin in the middle: the pages before it load too.
-  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight / 2))
+  await scrollPage(page, { part: 0.5 })
   await expect(tiles(page).first()).toBeVisible()
   await page.waitForTimeout(400)
   await page.reload()
@@ -70,8 +70,7 @@ test('reload and Back return to the same place with at most 3 pages', async ({ p
   await gallery.add('many')
   await page.goto(gallery.url)
   await expect(page.getByText('2,500 items')).toBeVisible()
-  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight * 0.9))
-  await expect.poll(() => page.locator('.plain').count()).toBe(0)
+  await scrollPage(page, { part: 0.9 })
   await page.waitForTimeout(400)
   const name = (await visibleNames(page))[12]!
   const place = await placeOf(page, name)
@@ -99,8 +98,7 @@ test('a new width keeps the first item in the window', async ({ page, gallery })
   await page.setViewportSize({ width: 1024, height: 1366 })
   await page.goto(gallery.url)
   await expect(page.getByText('600 items')).toBeVisible()
-  await page.evaluate(() => scrollTo(0, 5000))
-  await expect.poll(() => page.locator('.plain').count()).toBe(0)
+  await scrollPage(page, { top: 5000 })
   const first = (await visibleNames(page))[0]!
   await page.setViewportSize({ width: 1366, height: 1024 })
   await expect(page.getByRole('link', { name: `${first},` })).toBeInViewport()

@@ -181,3 +181,22 @@ export const placeOf = async (page: Page, name: string) =>
 
 export const expectPlace = (page: Page, name: string, place: number) =>
   expect.poll(async () => Math.abs((await placeOf(page, name)) - place), { timeout: 20_000 }).toBeLessThanOrEqual(1)
+
+/** Scrolls to a height in pixels, or to a part of the page, and waits for the items there. */
+export async function scrollPage(page: Page, to: { top: number } | { part: number }) {
+  await page.evaluate((to) => {
+    scrollTo(0, 'top' in to ? to.top : document.documentElement.scrollHeight * to.part)
+  }, to)
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          // The cells follow a moment after the scroll, so look what is near the middle of the window.
+          // Two points, because one of them can be in a gap.
+          const points = [0.5, 0.52].map((part) => document.elementFromPoint(innerWidth * part, innerHeight * part))
+          return points.some((node) => node?.closest('[data-id]')) && !document.querySelector('.plain')
+        }),
+      { timeout: 20_000 },
+    )
+    .toBe(true)
+}
