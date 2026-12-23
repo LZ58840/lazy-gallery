@@ -1,0 +1,114 @@
+load("//defs/cache.star", "SMALL")
+load("//defs/recipe.star", "PYTHON")
+
+RUFF = PYTHON + 'ruff="$ws/third_party/py/site_dev/bin/ruff"; cd "$ws"\n'
+RUFF_ARGS = '--no-cache --config "$ws/ruff.toml" --no-respect-gitignore'
+LINT_DEPS = [
+    glob("**/*.py"),
+    file("ruff.toml", abs = True),
+    "//scripts:py",
+    "//tools:python",
+    "//third_party/py:site_dev",
+]
+
+target(
+    name = "lint",
+    labels = ["check", "lint"],
+    deps = LINT_DEPS,
+    # Ruff passes when it finds no files, so check that it finds some.
+    run = RUFF + """
+[ -n "$("$ruff" check --show-files {args} server scripts)" ] || {{ echo "ruff found no files"; exit 1; }}
+"$ruff" check {args} server scripts
+""".format(args = RUFF_ARGS),
+    cache = SMALL,
+)
+
+target(
+    name = "fmt_check",
+    labels = ["check", "lint"],
+    deps = LINT_DEPS,
+    run = RUFF + '"$ruff" format --check --diff %s server scripts' % RUFF_ARGS,
+    cache = SMALL,
+)
+
+# scripts/ has its own :fmt, because an in-place target can write only in its package.
+target(
+    name = "fmt",
+    labels = ["fix"],
+    deps = [
+        glob("**/*.py"),
+        file("ruff.toml", abs = True),
+        "//tools:python",
+        "//third_party/py:site_dev",
+    ],
+    run = RUFF + '"$ruff" format %s server' % RUFF_ARGS,
+    out = ["**/*.py"],
+    codegen = "in_place",
+    cache = SMALL,
+)
+
+# One row for each tests/test_*.py. A test sees only the files in its row, so a missing
+# entry fails with ModuleNotFoundError. A test file without a row fails :drift.
+#   srcs      files or globs, from the workspace root
+#   fixtures  families of //fixtures. A test finds them in $LG_FIXTURES/<family>.
+#   labels    "unit" or "media"
+#   deps, tools  other targets
+TESTS = {
+    "test_build_rules": {"srcs": ["scripts/check_build_rules.py"]},
+    "test_environment": {
+        "deps": ["//third_party/py:site"],
+        "tools": ["//tools:ffmpeg"],
+    },
+}
+
+[target(
+    name = name,
+    labels = ["check"] + row.get("labels", ["unit"]),
+    deps = [
+        file("tests/%s.py" % name),
+        glob("tests/conftest.py"),
+        file("pytest.ini", abs = True),
+        "//tools:python",
+        "//third_party/py:site_dev",
+    ] + [glob(src, abs = True) for src in row.get("srcs", [])] + ["//fixtures:" + family for family in row.get("fixtures", [])] + row.get("deps", []),
+    tools = row.get("tools", []),
+    run = PYTHON + """
+export LG_FIXTURES="$ws/fixtures" LG_SITE="$ws/third_party/py/site"
+"$py" -m pytest -c "$ws/pytest.ini" --rootdir "$ws" --confcutdir "$ws/server/tests" "$ws/server/tests/%s.py"
+""" % name,
+    cache = SMALL,
+) for (name, row) in TESTS.items()]
+
+target(
+    name = "drift",
+    labels = ["check"],
+    deps = [glob("tests/**/test_*.py")],
+    run = """
+bad=0
+for f in $(find . -name 'test_*.py'); do
+  t=$(basename "$f" .py)
+  case " %s " in *" $t "*) ;; *) echo "$f has no row in TESTS in server/BUILD"; bad=1 ;; esac
+done
+[ "$bad" = 0 ]
+""" % " ".join(TESTS.keys()),
+    cache = SMALL,
+)
+
+# The fast loop, on the live files: heph run //server:pytest -- server/tests/test_identity.py -k swapped
+target(
+    name = "pytest",
+    entrypoint = True,
+    args = True,
+    workdir = "tree_root",
+    deps = [
+        "//tools:python",
+        "//third_party/py:site",
+        "//third_party/py:site_dev",
+    ],
+    tools = ["//tools:ffmpeg"],
+    run = """
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$HEPH_ROOT/server:$WORKSPACE_ROOT/third_party/py/site_dev"
+export LG_SITE="$WORKSPACE_ROOT/third_party/py/site"
+exec "$WORKSPACE_ROOT/tools/python/bin/python3" -m pytest -c "$HEPH_ROOT/pytest.ini" --rootdir "$HEPH_ROOT" "$@"
+""",
+)

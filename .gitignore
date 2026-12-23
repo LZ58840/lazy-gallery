@@ -1,0 +1,14 @@
+# .heph has no slash at the end, because it is a link in every worktree but the primary checkout.
+/.heph
+/.omc/
+.env
+.env.tmp
+.local/
+web/dist/
+web/test-results/
+local.hephconfig
+
+# BEGIN heph-generated (managed by `heph tool codegen gitignore` — do not edit)
+# //web:node_modules
+/web/node_modules
+# END heph-generated

@@ -1,0 +1,61 @@
+# Orca project defaults. Orca runs scripts.setup in each new worktree.
+# Orca asks you to trust this file the first time.
+#
+# To run the setup again, or in a checkout that Orca did not create:
+#   bash -e <(awk '/^  setup: \|/{on=1; next} /^[^ ]/{on=0} on' orca.yaml)
+#
+# There are no defaultTabs: their commands do not wait for the setup.
+
+scripts:
+  setup: |
+    set -euo pipefail
+    export PATH="$HOME/.local/bin:$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
+
+    # Required tools, and the heph build that .hephconfig names.
+    for c in heph nix git; do
+      command -v "$c" >/dev/null || { echo "orca setup: $c is missing"; exit 1; }
+    done
+
+    # Shared folders. .heph (build results) and the plan folders in .omc live
+    # in the primary checkout. Every other worktree links to them. This must
+    # come before the first heph command, because heph creates a missing .heph.
+    # .omc itself stays a real folder: the oh-my-claudecode plugin does not
+    # restore its checkpoint after /compact when .omc is a link.
+    main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+    mkdir -p "$main/.heph" .omc
+    if [ "$main" != "$(pwd -P)" ]; then
+      if [ -e .heph ] && [ ! -L .heph ]; then chmod -R u+w .heph; rm -rf .heph; fi
+      ln -sfn "$main/.heph" .heph
+      for d in plans specs research drafts; do
+        if [ -e ".omc/$d" ] && [ ! -L ".omc/$d" ] && ! rmdir ".omc/$d" 2>/dev/null; then
+          echo "orca setup: .omc/$d holds files. Move them to $main/.omc/$d, then run this again."
+          exit 1
+        fi
+        mkdir -p "$main/.omc/$d"
+        ln -sfn "$main/.omc/$d" ".omc/$d"
+      done
+    fi
+
+    want=$(sed -n 's/^version: *//p' .hephconfig)
+    [ "$(heph version)" = "$want" ] || { echo "orca setup: heph is not build $want"; exit 1; }
+
+    # Private settings: each worktree gets its own database folder and ports.
+    # An existing .env is never changed.
+    if [ ! -e .env ]; then
+      port=$((18000 + $(pwd -P | cksum | cut -d' ' -f1) % 1000 * 2))
+      while (: </dev/tcp/127.0.0.1/"$port") 2>/dev/null || (: </dev/tcp/127.0.0.1/$((port + 1))) 2>/dev/null; do
+        port=$((port + 2))
+      done
+      printf 'LAZY_GALLERY_HOME=%q\nLG_PORT=%s\nLG_API_PORT=%s\n' "$PWD/.local/home" "$port" "$((port + 1))" > .env.tmp
+      mv .env.tmp .env
+    fi
+
+    # Dependencies. All cache hits when another worktree has built them.
+    heph run //:warm
+
+    # Database: M1 adds "heph run --raw //:migrate" here, with the first migration.
+
+    du -sh "$main/.heph" || true   # files can disappear while it counts
+
+# An agent starts only after the setup has finished.
+setupAgentStartupPolicy: wait-for-setup
