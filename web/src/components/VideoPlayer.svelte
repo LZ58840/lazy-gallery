@@ -135,7 +135,7 @@
       // Space presses the button that has the focus.
       if (event.target instanceof Element && event.target.closest('button, a')) return
       toggle()
-    } else if (event.key === 'm') setMuted(!muted)
+    } else if (event.key === 'm') setMuted(!video.muted)
     else if (event.key === 'f') void toggleFullscreen()
     else return
     event.preventDefault()
@@ -256,7 +256,7 @@
           <Icon name={playing ? 'pause' : ended ? 'refresh' : 'play'} />
         </button>
         <span class="time">{clock(dragged ?? time)} / {clock(length)}</span>
-        <button class="button quiet icon" type="button" aria-label="Mute" aria-pressed={muted} onclick={() => setMuted(!muted)}>
+        <button class="button quiet icon" type="button" aria-label="Mute" aria-pressed={muted} onclick={() => setMuted(!video.muted)}>
           <Icon name={muted || volume === 0 ? 'muted' : 'sound'} />
         </button>
         {#if hasVolume}

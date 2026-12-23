@@ -278,6 +278,12 @@ test('the keys of the player do nothing in a dialog', async ({ page, gallery }) 
   await expect.poll(muted).toBe(true)
   await page.keyboard.press('m')
   await expect.poll(muted).toBe(false)
+  // Two fast presses, before the video reports the first one.
+  await page.evaluate(() => {
+    for (const _ of [1, 2]) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true }))
+  })
+  await page.waitForTimeout(100)
+  expect(await muted()).toBe(false)
   await page.getByRole('button', { name: 'Details' }).click()
   await page.getByRole('button', { name: 'Add to album' }).click()
   const dialog = page.getByRole('dialog', { name: 'Add to album' })
