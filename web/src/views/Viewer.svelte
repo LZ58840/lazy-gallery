@@ -30,15 +30,13 @@
   const video = $derived(item?.media_type === 'video')
   const source = $derived(item?.display_url ?? '')
   const copies = $derived(item?.files.filter((file) => file.present).length ?? 0)
+  /** `item` and `around` are still those of the item before. */
+  const loading = $derived(item !== null && item.id !== id)
 
   async function open() {
     task.abort()
     const { signal } = (task = new AbortController())
-    error = ''
-    if (item?.id !== id) {
-      around = null
-      drag = 0
-    }
+    if (item?.id !== id) drag = 0
     const { position } = get(route).state
     try {
       const [found, neighbors] = await Promise.all([
@@ -50,6 +48,7 @@
       if (!merged && (item?.id !== found.id || item.revision !== found.revision)) content += 1
       item = found
       around = neighbors
+      error = ''
       remember({ position: neighbors.position })
       if (found.id !== id) {
         // The item was merged into another one. Show the address of that one.
@@ -57,10 +56,16 @@
         return
       }
       preload([neighbors.next, neighbors.previous])
+      await tick()
+      // The button that had the focus is gone at the first and the last item.
+      if (document.activeElement === document.body) viewer?.focus({ preventScroll: true })
     } catch (reason) {
       if (signal.aborted) return
-      item = null
-      error = reason instanceof ApiError && reason.status === 404 ? 'This item does not exist.' : errorText(reason)
+      const gone = reason instanceof ApiError && reason.status === 404
+      if (!gone) shown = undefined // the next status tries again
+      if (!gone && item?.id === id) return // the item on the screen stays, with its video and the typed text
+      item = around = null
+      error = gone ? 'This item does not exist.' : errorText(reason)
     }
   }
 
@@ -94,17 +99,20 @@
   })
 
   function go(target: Neighbor | null | undefined) {
-    if (!target) return
+    if (!target || loading) return
     const { fromGrid } = get(route).state
     navigate(itemHref(target.id, search), { fromGrid, position: target.position }, { replace: true })
   }
 
   /** The slideshow starts at this item, and takes its place in the history. */
   function play() {
-    startShow(search, { at: item!.id, state: get(route).state, replace: true })
+    startShow(search, { at: id, state: get(route).state, replace: true })
   }
 
+  let closing = false
   function close() {
+    if (closing) return // a double click must not go back twice
+    closing = true
     if (get(route).state.fromGrid) history.back()
     else navigate(`/${search}`, { around: item?.id ?? id, offset: 0 }, { replace: true })
   }
@@ -118,7 +126,7 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
-    if ((event.target as Element).closest?.('dialog')) return // a dialog over the viewer
+    if (document.querySelector('dialog[open]')) return // a dialog over the viewer
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
     if (event.key === 'Escape' && !document.fullscreenElement) close()
     else if (event.key === 'ArrowLeft') go(around?.previous)
@@ -173,11 +181,11 @@
 <svelte:window {onkeydown} />
 <svelte:head><title>{item ? `${item.name} – Lazy Gallery` : 'Lazy Gallery'}</title></svelte:head>
 
-<div class={["viewer", { details }]} role="dialog" aria-modal="true" aria-label={item?.name ?? 'Item'} tabindex="-1" bind:this={viewer} {@attach takeFocus}>
+<div class={["viewer", { details, loading }]} role="dialog" aria-modal="true" aria-label={item && !loading ? item.name : 'Item'} tabindex="-1" bind:this={viewer} {@attach takeFocus}>
   <header>
     <button class="button quiet icon" type="button" aria-label="Back to the grid" onclick={close}><Icon name="close" /></button>
     <p class="place" aria-live="polite">
-      {#if around && around.index !== null}{formatNumber(around.index + 1)} of {formatNumber(around.count)}{/if}
+      {#if around && !loading && around.index !== null}{formatNumber(around.index + 1)} of {formatNumber(around.count)}{/if}
     </p>
     {#if item}
       <button class="button quiet icon" type="button" aria-label="Start slideshow" onclick={play}><Icon name="slideshow" /></button>
@@ -226,14 +234,18 @@
     {:else if error}
       <div class="message" role="alert">
         <p>{error}</p>
-        <button class="button" type="button" onclick={open}><Icon name="refresh" />Try again</button>
+        <button class="button" type="button" onclick={() => {
+          error = ''
+          void open()
+        }}><Icon name="refresh" />Try again</button>
       </div>
     {/if}
+    {#if loading}<p class="message late" role="status">Loading the next item</p>{/if}
     {#if around?.previous}
-      <button class="step previous" type="button" aria-label="Previous" onclick={() => go(around?.previous)}><span><Icon name="left" size={24} /></span></button>
+      <button class="step previous" type="button" aria-label="Previous" aria-disabled={loading} onclick={() => go(around?.previous)}><span><Icon name="left" size={24} /></span></button>
     {/if}
     {#if around?.next}
-      <button class="step next" type="button" aria-label="Next" onclick={() => go(around?.next)}><span><Icon name="right" size={24} /></span></button>
+      <button class="step next" type="button" aria-label="Next" aria-disabled={loading} onclick={() => go(around?.next)}><span><Icon name="right" size={24} /></span></button>
     {/if}
   </div>
 
@@ -325,6 +337,21 @@
   }
   .media:not(.dragged) {
     transition: transform 0.18s ease-out;
+  }
+  /* An item that loads fast changes nothing before it is there. */
+  .loading .media,
+  .loading aside > :not(section) {
+    opacity: 0.25;
+    transition: opacity 0.15s 0.2s;
+  }
+  .late {
+    animation: appear 0.15s 0.2s both;
+    pointer-events: none;
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
   }
   .soft {
     filter: blur(6px);

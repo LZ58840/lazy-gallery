@@ -45,8 +45,8 @@
     dialog = next
     if (next.kind === 'remove') {
       api.countHiddenByRemoval(next.folder.id).then(
-        (count) => (hidden = count),
-        (reason) => (problem = api.errorText(reason)),
+        (count) => dialog === next && (hidden = count),
+        (reason) => dialog === next && (problem = api.errorText(reason)),
       )
     }
   }

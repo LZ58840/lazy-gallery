@@ -103,6 +103,7 @@ SPECS = {
         ],
         "media": True,
     },
+    "races": {},
     "scan": {},
     "slideshow": {
         "fixtures": ["direct", "remux", "mpeg4", "edge_frame"],

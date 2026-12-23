@@ -7,23 +7,27 @@
   import Modal from './Modal.svelte'
   import TagInput from './TagInput.svelte'
 
-  /** `id` is the item in the address. While it loads, `item` can still be the one before it. */
+  /**
+   * `id` is the item in the address. While it loads, `item` is still the one before it. Its tags and albums are
+   * then hidden, so all changes belong to `item`, except a new tag: a fast user types it for the next item.
+   */
   let { id, item, onleave }: { id: number; item: ItemDetails; onleave: () => void } = $props()
 
   // A change shows at once. The next answer of the server replaces these.
   let tags = $derived(item.tags)
   let albums = $derived(item.albums)
   let problem = $state('')
-  let said = $state('')
+  let said = $derived.by(() => (void id, ''))
   let choosing = $state(false)
   let busy = $state(false)
   let input: TagInput
+  const loading = $derived(item.id !== id)
 
   export const focus = () => input.focus()
 
   async function setTag(name: string, on: boolean) {
-    const target = id
-    const label = item.id === target ? item.name : 'this item'
+    const target = on ? id : item.id
+    const label = item.id === target ? item.name : 'the next item'
     const show = (on: boolean) => {
       if (item.id !== target) return
       tags = tags.filter((tag) => tagKey(tag) !== tagKey(name))
@@ -35,7 +39,7 @@
     if (on) used(name)
     try {
       await changeTags([target], { [on ? 'add' : 'remove']: [name] })
-      said = `${on ? 'Added' : 'Removed'} ${name}`
+      if (id === target) said = `${on ? 'Added' : 'Removed'} ${name}${loading ? ' to the next item' : ''}`
       void refreshStatus()
     } catch (reason) {
       show(!on)
@@ -44,7 +48,7 @@
   }
 
   async function changeAlbum(change: () => Promise<{ id: number; name: string } | number>) {
-    const target = id
+    const target = item.id
     problem = ''
     busy = true
     try {
@@ -65,29 +69,29 @@
   }
   const addTo = (album: { id: number; name: string }) =>
     changeAlbum(async () => {
-      await changeAlbumItems(album.id, { add: [id] })
+      await changeAlbumItems(album.id, { add: [item.id] })
       return album
     })
   /** A new album whose item was refused still exists. Then it is in the list, and the user can choose it. */
   const addToNew = (name: string) =>
     changeAlbum(async () => {
-      const target = id
+      const target = item.id
       const album = await createAlbum(name)
       await changeAlbumItems(album.id, { add: [target] })
       return album
     })
   const removeFrom = (album: { id: number }) =>
     changeAlbum(async () => {
-      await changeAlbumItems(album.id, { remove: [id] })
+      await changeAlbumItems(album.id, { remove: [item.id] })
       return album.id
     })
 </script>
 
 <section aria-label="Tags and albums">
   <TagInput label="Add a tag" exclude={tags} allowNew bind:this={input} onpick={(name) => setTag(name, true)} {onleave} />
-  <p class="visually-hidden" role="status">{said}</p>
+  <p class={{ 'visually-hidden': !loading }} role="status">{said}</p>
   {#if tags.length}
-    <ul class="chips" aria-label="Tags">
+    <ul class={["chips", { loading }]} aria-label="Tags">
       {#each tags as name (name)}
         <li>
           <Icon name="tag" size={14} /><span class="name">{name}</span>
@@ -106,7 +110,7 @@
   {/if}
   {#if problem && !choosing}<p class="error name" role="alert">{problem}</p>{/if}
   {#if albums.length}
-    <ul class="chips" aria-label="Albums">
+    <ul class={["chips", { loading }]} aria-label="Albums">
       {#each albums as album (album.id)}
         <li>
           <Icon name="album" size={14} /><span class="name">{album.name}</span>
@@ -121,6 +125,7 @@
     class="button album"
     type="button"
     onclick={() => {
+      if (loading) return
       problem = ''
       choosing = true
     }}><Icon name="album" size={18} />Add to album</button
@@ -146,6 +151,9 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+  }
+  .chips.loading {
+    visibility: hidden;
   }
   .chips li {
     display: flex;

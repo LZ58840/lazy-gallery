@@ -107,6 +107,7 @@
     const { signal } = own
     error = ''
     placed = false
+    const before = shown
     const change = get(status)?.change ?? null
     const counting = countItems(search, signal).then((answer) => answer.count)
     counting.catch(() => {}) // handled below
@@ -157,10 +158,16 @@
         if (!signal.aborted) unavailable = folders.filter((folder) => folder.state === 'unavailable')
       }
     } catch (reason) {
-      // The grid stays usable without the refresh. The next status tries again.
       if (signal.aborted) return
-      placed = true
-      if (!refresh) error = errorText(reason)
+      if (refresh) {
+        // The grid stays usable without the refresh. The next status tries again.
+        placed = true
+        shown = before
+      } else {
+        // The items of the view before this one would look like the result.
+        loaded = null
+        error = errorText(reason)
+      }
     }
   }
 
@@ -209,6 +216,12 @@
       await tick()
       scrollToIndex(index, from.offset)
     }
+  }
+
+  /** Opens the view of the address, at the place that its history entry remembers. */
+  function openView() {
+    const { around, offset = 0 } = get(route).state as EntryState
+    void open(get(route).view === 'grid' && around ? { around, offset } : null)
   }
 
   function refreshIfChanged() {
@@ -270,11 +283,10 @@
   $effect(() => {
     void search
     untrack(() => {
-      const { around, offset = 0 } = get(route).state as EntryState
       count = null
       selected = new Set()
       lastSelected = null
-      void open(get(route).view === 'grid' && around ? { around, offset } : null)
+      openView()
     })
   })
   $effect(() => {
@@ -413,7 +425,7 @@
       onclick={() => {
         error = ''
         if (loaded) void fill()
-        else void open(null)
+        else openView()
       }}><Icon name="refresh" />Try again</button
     >
   </div>
