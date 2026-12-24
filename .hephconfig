@@ -1,0 +1,10 @@
+version: v1.0.0-alpha-build.617.3907+g5e7708d5
+telemetry: {enabled: false}
+plugins:
+  - builtin: buildfile
+    options: {defaultDriver: bash}
+  - builtin: bash
+fs:
+  skip: [.omc, .local, web/node_modules, web/dist, web/test-results]
+resources:
+  exclusive: 1
