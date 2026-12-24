@@ -68,7 +68,6 @@ CREATE INDEX files_present_folder ON files(folder_id, item_id) WHERE present = 1
 CREATE INDEX files_present_items ON files(folder_id, rel_path, item_id) WHERE present = 1;
 CREATE INDEX files_missing_path ON files(folder_id, rel_path, item_id) WHERE present = 0;
 CREATE INDEX files_by_item ON files(item_id);
-CREATE INDEX files_by_size ON files(size);
 CREATE INDEX item_redirects_by_item ON item_redirects(item_id);
 CREATE UNIQUE INDEX folders_active_name ON folders(name_key) WHERE active = 1;
 CREATE UNIQUE INDEX cache_entries_current ON cache_entries(item_id, revision, kind, profile) WHERE state <> 'deleting';

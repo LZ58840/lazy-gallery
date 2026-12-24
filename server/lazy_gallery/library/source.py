@@ -1,7 +1,7 @@
 """The only module that lists or opens source files, or gives ffmpeg a path. It never writes to them.
 
     resolve_folder(path, home)            checks a source folder, and returns its path without symlinks
-    list_folder(root, "2024/trip")        the entries of one folder, without following symlinks
+    list_folder(root, "2024/trip")        the entries of one folder, without symlinks and hidden entries
     with open_source(root, rel_path) as file: ...     a checked, open file for reading
     ffmpeg_input(root, rel_path)          a checked "file:/..." argument. Call it just before ffmpeg starts.
 
@@ -145,13 +145,19 @@ class Listing:
 
 
 def list_folder(root: str | Path, rel_path: str = "") -> Listing:
-    """Lists one folder. Symlinks are left out. Raises an OSError if the folder cannot be read."""
+    """Lists one folder. Symlinks, hidden entries and the recycle bin of Windows are left out.
+
+    The folder itself can be hidden. Raises an OSError if it cannot be read.
+    """
     folder = os.path.join(root, rel_path)
     _check_inside(root, os.path.realpath(folder, strict=True))
     listing = Listing()
     with os.scandir(folder) as entries:
         for entry in entries:
             listing.empty = False
+            # Also the trash of Linux and macOS, and the "._" files that macOS adds.
+            if entry.name.startswith(".") or entry.name.upper() == "$RECYCLE.BIN":
+                continue
             path = f"{rel_path}/{entry.name}" if rel_path else entry.name
             try:
                 path.encode()

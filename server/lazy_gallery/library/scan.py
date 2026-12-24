@@ -288,7 +288,7 @@ def read_hash(
         with open_source(root, rel_path) as file:
             if file_state(file) != (size, mtime_ns):
                 return HashFailure.UNSETTLED
-            digest = hashlib.sha256()
+            digest = hashlib.blake2b(digest_size=32)
             left = size
             while block := file.read(HASH_BLOCK):
                 check()

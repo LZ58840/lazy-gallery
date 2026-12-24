@@ -36,6 +36,10 @@ def during_scan(monkeypatch):
     return install
 
 
+def blake2b(content):
+    return hashlib.blake2b(content, digest_size=32).digest()
+
+
 def files(library, item_id):
     return library.rows(
         """SELECT d.name || '/' || f.rel_path, f.present FROM files f JOIN folders d ON d.id = f.folder_id
@@ -79,7 +83,7 @@ def test_two_folders_with_subfolders(library):
     assert library.rows("SELECT state, last_scan_at IS NOT NULL FROM folders") == [("ok", 1)] * 2
     library.hash_all()
     digest = library.value("SELECT content_hash FROM items WHERE id = ?", item)
-    assert digest == hashlib.sha256(b"22").digest()
+    assert digest == blake2b(b"22")
 
 
 def test_rescan_adds_only_new(library):
@@ -135,6 +139,61 @@ def test_missing_hidden_then_restored(library):
     assert library.item("a/y.jpg") == item
     assert library.names() == ["keep.jpg", "y.jpg"]
     assert library.tags(item) == "t"
+
+
+def test_file_in_the_trash_is_missing(library):
+    library.add("a")
+    library.write("a/x.jpg", "x")
+    library.write("a/y.jpg", "y")
+    library.write("a/keep.jpg", "keep")
+    library.scan()
+    library.hash_all()
+    library.tag("a/x.jpg", "t")
+    x, y = library.item("a/x.jpg"), library.item("a/y.jpg")
+    library.move("a/x.jpg", "a/.Trash-1000/files/x.jpg")
+    library.move("a/y.jpg", "a/$Recycle.Bin/S-1/y.jpg")
+    library.write("a/._keep.jpg", "a helper file of macOS")
+    library.scan()
+    assert library.names() == ["keep.jpg"]
+    assert view(library, "missing=1")[0] == 2
+    assert issues(library) == []
+    library.move("a/.Trash-1000/files/x.jpg", "a/x.jpg")
+    library.scan()
+    assert (library.item("a/x.jpg"), library.item("a/y.jpg")) == (x, None)
+    assert library.tags(x) == "t"
+    assert y in view(library, "missing=1")[1]
+
+
+def test_file_in_a_hidden_folder_that_was_indexed_becomes_missing(library):
+    library.add("a")
+    library.write("a/keep.jpg", "keep")
+    library.write("a/old/x.jpg", "x")
+    library.scan()
+    library.hash_all()
+    item = library.item("a/old/x.jpg")
+    library.move("a/old", "a/.old")
+    library.run("UPDATE files SET rel_path = '.old/x.jpg' WHERE item_id = ?", item)
+    library.scan()
+    assert library.names() == ["keep.jpg"]
+    assert view(library, "missing=1") == (1, (item,))
+
+
+def test_hidden_source_folder(library):
+    library.write(".hidden/.photos/sub/x.jpg", "x")
+    path = str(library.root / ".hidden/.photos")
+    folders.add_folder(library.db, library.jobs, library.config.home, path, None)
+    library.scan()
+    assert library.names() == ["x.jpg"]
+
+
+def test_folder_with_only_hidden_entries_is_not_empty(library):
+    library.add("a")
+    library.write("a/x.jpg", "x")
+    library.scan()
+    library.move("a/x.jpg", "a/.Trash-1000/files/x.jpg")
+    library.scan()
+    assert library.rows("SELECT state FROM folders") == [("ok",)]
+    assert library.names() == []
 
 
 def test_corrupt_files_reported(library):
@@ -471,7 +530,7 @@ def test_hash_discarded_when_file_changes(library, monkeypatch):
     assert library.value(unhashed) == 1
     assert not library.failed()
     library.scan()
-    assert library.value("SELECT content_hash FROM items") == hashlib.sha256(b"y").digest()
+    assert library.value("SELECT content_hash FROM items") == blake2b(b"y")
 
 
 def test_file_that_changes_while_it_is_read(library):
@@ -509,7 +568,7 @@ def test_merge_ignores_cache_and_metadata_of_old_content(library, copy_first):
     survivor, merged = (x, y)
     if not copy_first:  # y has no hash, and x has it
         library.run("UPDATE items SET content_hash = NULL WHERE id = ?", y)
-        library.run("UPDATE items SET content_hash = ? WHERE id = ?", hashlib.sha256(b"y").digest(), x)
+        library.run("UPDATE items SET content_hash = ? WHERE id = ?", blake2b(b"y"), x)
     library.run("UPDATE items SET revision = 2, created_at = '2026-02-02' WHERE id = ?", survivor)
     library.run(
         """UPDATE items SET revision = 3, created_at = '2026-01-01', probe_json = '{}', width = 5,
@@ -655,7 +714,7 @@ def check_library(library, active):
     assert {path for path, _, _ in rows} == on_disk.keys()
     for path, digest, missing_since in rows:
         assert missing_since is None
-        assert digest in (None, hashlib.sha256(on_disk[path].encode()).digest())
+        assert digest in (None, blake2b(on_disk[path].encode()))
     assert not library.rows(
         """SELECT i.id FROM items i JOIN files f ON f.item_id = i.id GROUP BY i.id
            HAVING count(DISTINCT f.present) = 2 OR (i.missing_since IS NULL) <> max(f.present)
