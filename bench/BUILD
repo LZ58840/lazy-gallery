@@ -60,13 +60,14 @@ echo "load: $(cat /proc/loadavg)"
     cache = False,
 )
 
-# The page in a browser with a slower CPU and network, and the same 100,000 items.
-target(
-    name = "scale",
+# Two gates in a browser. For each: the test file, its input, and the variable with the path of that input.
+#   scale: a slower CPU and network, and the same 100,000 items.
+#   start: C25, a video that must be converted plays within 5 seconds, also while 10,000 thumbnails wait.
+[target(
+    name = name,
     labels = ["gate"],
     deps = [
-        ":seed_100k",
-        file("web/e2e/scale.spec.ts", abs = True),
+        file("web/e2e/" + spec, abs = True),
         glob(
             "web/e2e/**/*.ts",
             exclude = ["web/e2e/**/*.spec.ts"],
@@ -76,6 +77,7 @@ target(
         file("web/tsconfig.json", abs = True),
         file("web/playwright.config.ts", abs = True),
         glob("server/lazy_gallery/**/*", abs = True),
+        data,
         "//web:build",
         "//web:node_modules",
         "//:sandbox_parents",
@@ -97,55 +99,23 @@ target(
 exec 9>/tmp/lazy-gallery-gate.lock; /usr/bin/flock 9
 echo "load: $(cat /proc/loadavg)"
 export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$ws/server:$ws/third_party/py/site" LG_PYTHON="$ws/tools/python/bin/python3"
-export LG_DIST="$ws/web/dist" LG_SEED="$ws/bench/seed" LG_BROWSER=chromium LG_BROWSER_PATH="$(command -v chromium)"
+export LG_DIST="$ws/web/dist" %s LG_BROWSER=chromium LG_BROWSER_PATH="$(command -v chromium)"
 cd "$ws/web"
-node node_modules/@playwright/test/cli.js test --config "$ws/web/playwright.config.ts" e2e/scale.spec.ts & wait $!
+node node_modules/@playwright/test/cli.js test --config "$ws/web/playwright.config.ts" e2e/%s & wait $!
 echo "load: $(cat /proc/loadavg)"
-""",
+""" % (variable, spec),
     cache = False,
-)
-
-# C25: a video that must be converted plays within 5 seconds, also while 10,000 thumbnails wait.
-target(
-    name = "start",
-    labels = ["gate"],
-    deps = [
-        file("web/e2e/playback.timing.spec.ts", abs = True),
-        glob(
-            "web/e2e/**/*.ts",
-            exclude = ["web/e2e/**/*.spec.ts"],
-            abs = True,
-        ),
-        file("web/package.json", abs = True),
-        file("web/tsconfig.json", abs = True),
-        file("web/playwright.config.ts", abs = True),
-        glob("server/lazy_gallery/**/*", abs = True),
+) for (name, spec, data, variable) in [
+    (
+        "scale",
+        "scale.spec.ts",
+        "//bench:seed_100k",
+        'LG_SEED="$ws/bench/seed"',
+    ),
+    (
+        "start",
+        "playback.timing.spec.ts",
         "//fixtures:mpeg2_long",
-        "//web:build",
-        "//web:node_modules",
-        "//:sandbox_parents",
-        "//tools:python",
-        "//third_party/py:site",
-    ],
-    tools = [
-        "//tools:node",
-        "//tools:ffmpeg",
-        "//tools:fonts",
-        "//tools:chromium",
-    ],
-    resources = {
-        "cpu": heph.core.resource("cpu"),
-        "exclusive": 1,
-    },
-    timeout = "20m",
-    run = BROWSER + """
-exec 9>/tmp/lazy-gallery-gate.lock; /usr/bin/flock 9
-echo "load: $(cat /proc/loadavg)"
-export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$ws/server:$ws/third_party/py/site" LG_PYTHON="$ws/tools/python/bin/python3"
-export LG_DIST="$ws/web/dist" LG_FIXTURES="$ws/fixtures" LG_BROWSER=chromium LG_BROWSER_PATH="$(command -v chromium)"
-cd "$ws/web"
-node node_modules/@playwright/test/cli.js test --config "$ws/web/playwright.config.ts" e2e/playback.timing.spec.ts & wait $!
-echo "load: $(cat /proc/loadavg)"
-""",
-    cache = False,
-)
+        'LG_FIXTURES="$ws/fixtures"',
+    ),
+]]

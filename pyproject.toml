@@ -1,5 +1,5 @@
 # Packages only. Settings are in ruff.toml and pytest.ini, so that a change there installs nothing.
-# Change versions with: heph run //:uv -- add <package>
+# Change versions with: heph run //:uv -- add --bounds exact <package>
 [project]
 name = "lazy-gallery"
 version = "0.1.0"

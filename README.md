@@ -9,7 +9,7 @@ slideshows. It never changes your media files.
 
 ## Install and run
 
-You need Linux, [Nix](https://nixos.org/download/) and [heph](https://hephbuild.github.io/), in the
+You need Linux on an x86-64 processor (Intel or AMD), [Nix](https://nixos.org/download/) and [heph](https://hephbuild.github.io/), in the
 version that `.hephconfig` names. heph supplies all other tools. Run this command in the folder of this
 file. The first start takes some minutes, because heph gets the tools.
 
@@ -82,7 +82,10 @@ cp "$home/backups/gallery-$day.db" "$home/gallery.db"
 Always move `gallery.db-wal` away together with `gallery.db`. SQLite can otherwise damage the restored
 database. The commands delete the thumbnails, and the next start deletes the converted videos, because
 they can belong to other items now. The server makes them again. Links to other disks stay as they are.
-If you lost the whole app home, make these links again before the next start.
+
+If you lost the whole app home, make a new folder for it, and in it the links to other disks again, if you had
+any. Start the server once with this folder as `--home`, and stop it. Then put your copy into `backups`, if it
+is not there, and run the commands above.
 
 Clear the browser cache if a wrong thumbnail appears. When everything works, delete the `before-restore`
 folder.
@@ -97,7 +100,7 @@ the command at the top of that file.
 | Development server with reload | `heph run //:dev` |
 | Built page and real server | `heph run //:serve` |
 | Update the database; add sample media | `heph run //:migrate`; `heph run //:seed_dev` |
-| All checks | `heph run check //...` and `heph validate` |
+| All checks | `heph run check //...`, `heph run build-format-check //...` and `heph validate` |
 | Checks without a browser | `heph run -e 'label(check) && !label(e2e)'` |
 | One test file | `heph run //server:pytest -- server/tests/test_jobs.py` |
 | Fix the format | `heph run fix //...` |

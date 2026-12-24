@@ -1,5 +1,6 @@
 import datetime
 import re
+import shutil
 import sqlite3
 import subprocess
 from pathlib import Path
@@ -8,7 +9,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from lazy_gallery.app import create_app
-from lazy_gallery.config import MARKER, claim_folder
+from lazy_gallery.config import MARKER, Config, claim_folder
 from lazy_gallery.db import BACKUPS_KEPT, Database, make_backup, needs_backup
 
 README = Path(__file__).parents[2] / "README.md"
@@ -73,6 +74,29 @@ def test_restore_backup(config, tmp_path, linked):
     kept = Database(next(config.home.glob("before-restore*/gallery.db")))
     assert names(kept) == [["new"], ["old", "new"]]
     kept.close()
+
+
+def test_restore_after_the_app_home_was_lost(config, tmp_path):
+    """The steps of the README: one start with a new home, the copy into backups, then the commands."""
+    db = Database(config.database)
+    add(db, "old")
+    make_backup(db, config.backups, DAY)
+    db.close()
+    disk = tmp_path / "disk"
+    disk.mkdir()
+    copy = shutil.copy(config.backups / f"gallery-{DAY}.db", disk)
+    shutil.rmtree(config.home)
+
+    new = Config(home=tmp_path / "new")
+    new.home.mkdir()
+    with TestClient(create_app(new)):
+        pass
+    shutil.copy(copy, new.backups)
+    subprocess.run(["bash", "-c", restore_steps(new)], check=True)
+
+    app = create_app(new)
+    with TestClient(app):
+        assert names(app.state.db) == [["old"], ["old"]]
 
 
 def test_restore_of_a_day_without_a_copy_changes_nothing(config):

@@ -138,7 +138,7 @@ exec "$py" "$HEPH_ROOT/scripts/seed_dev.py" "$LAZY_GALLERY_HOME" "$HEPH_ROOT/.lo
 """ % " ".join(SAMPLES),
 )
 
-# Lock files: heph run //:uv -- add <package>
+# Lock files: heph run //:uv -- add --bounds exact <package>
 target(
     name = "uv",
     entrypoint = True,
