@@ -18,8 +18,9 @@ heph run //:serve -- --home ~/.local/share/lazy-gallery
 ```
 
 Open `http://<name or address of the machine>:8420` on any device in your network. Go to *Folders* and
-add the folders with your photos and videos. They appear in the library while the scan runs. Ctrl-C
-stops the server.
+add the folders with your photos and videos. They appear in the library while the scan runs. Files and
+folders in them whose names start with a dot, and the recycle bin of Windows, are left out. Ctrl-C stops
+the server.
 
 Over plain `http` the page cannot keep the screen on, so the screen can turn off in a slideshow of photos:
 set a longer auto-lock time on the device.
