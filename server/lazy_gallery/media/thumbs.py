@@ -7,6 +7,9 @@ code that applies the merge must call delete_thumbs() for the old id after its c
 A display copy counts in the cache limit, so it has a row in cache_entries. Every cache entry owns the
 folder cache/entry-<id>/, see entry_folder() in cache.py. The name does not contain the item id, because
 a merge can give an entry to another item.
+
+Both are written to a partial file before the write transaction, because a slow disk would otherwise hold
+up every other write. The transaction only renames it.
 """
 
 import io
@@ -41,7 +44,7 @@ def thumb_path(config: Config, item_id: int, revision: int) -> Path:
 
 def delete_thumbs(config: Config, item_id: int, *, keep: Path | None = None) -> None:
     claim_folder(config.thumbs)
-    for path in thumb_path(config, item_id, 0).parent.glob(f"{item_id}-*.webp"):
+    for path in thumb_path(config, item_id, 0).parent.glob(f"{item_id}-*.webp*"):  # also a partial file
         if path != keep:
             path.unlink(missing_ok=True)
 
@@ -72,15 +75,17 @@ def display_copy(connection: sqlite3.Connection, config: Config, item_id: int) -
 def make_thumb(db: Database, config: Config, job: Job) -> None:
     """The handler for "thumb"."""
 
-    def make(file: ItemFile, handle: BinaryIO) -> bytes:
-        if file.media_type == "photo":
-            return _shrink(handle, THUMB_SIZE, "WEBP", quality=80)
-        return _shrink(io.BytesIO(_video_frame(db, file, job)), THUMB_SIZE, "WEBP", quality=80)
+    path = thumb_path(config, job.payload["item_id"], job.payload["revision"])
+    partial = path.with_name(f"{path.name}.partial")
 
-    def save(connection: sqlite3.Connection, file: ItemFile, data: bytes) -> None:
-        path = thumb_path(config, file.item_id, file.revision)
-        claim_folder(config.thumbs)
-        _write(path, data)
+    def make(file: ItemFile, handle: BinaryIO) -> None:
+        source = handle if file.media_type == "photo" else io.BytesIO(_video_frame(db, file, job))
+        data = _shrink(source, THUMB_SIZE, "WEBP", quality=80)
+        partial.parent.mkdir(exist_ok=True)
+        partial.write_bytes(data)
+
+    def save(connection: sqlite3.Connection, file: ItemFile, _: None) -> None:
+        os.replace(partial, path)
         # An error of an earlier attempt. If there is no probe data, it is the error of the probe.
         if connection.execute(
             "UPDATE items SET error = NULL WHERE id = ? AND error IS NOT NULL AND probe_json IS NOT NULL",
@@ -89,28 +94,39 @@ def make_thumb(db: Database, config: Config, job: Job) -> None:
             db.content_changed()
         db.after_commit(lambda: delete_thumbs(config, file.item_id, keep=path))
 
-    done = thumb_path(config, job.payload["item_id"], job.payload["revision"])
-    if not is_whole(done) and _probe(db, job):
-        run_item_job(db, job, make, save)
+    if not is_whole(path) and _probe(db, job):
+        claim_folder(config.thumbs)
+        try:
+            run_item_job(db, job, make, save)
+        finally:
+            partial.unlink(missing_ok=True)
 
 
 def make_display(db: Database, config: Config, cache: Cache, job: Job) -> None:
     """The handler for "display"."""
 
-    def make(file: ItemFile, handle: BinaryIO) -> bytes:
+    # The folder of the entry is not known before the transaction. Cache.clean() knows this name.
+    partial = config.cache / f"display-{job.payload['item_id']}-{job.payload['revision']}.partial"
+
+    def make(file: ItemFile, handle: BinaryIO) -> int:
         data = _shrink(handle, DISPLAY_SIZE, "JPEG", quality=88)
         try:
             cache.make_room(len(data))
         except ApiError as error:
             raise TryLater(error.message) from error
-        return data
+        partial.write_bytes(data)
+        return len(data)
 
-    def save(connection: sqlite3.Connection, file: ItemFile, data: bytes) -> None:
-        claim_folder(config.cache)
-        entry = add_display_entry(connection, file.item_id, file.revision, len(data))
-        _write(entry_folder(config, entry) / "display.jpg", data)
+    def save(connection: sqlite3.Connection, file: ItemFile, size: int) -> None:
+        folder = entry_folder(config, add_display_entry(connection, file.item_id, file.revision, size))
+        folder.mkdir(exist_ok=True)
+        os.replace(partial, folder / "display.jpg")
 
-    run_item_job(db, job, make, save)
+    claim_folder(config.cache)
+    try:
+        run_item_job(db, job, make, save)
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def add_display_entry(connection: sqlite3.Connection, item_id: int, revision: int, size: int) -> int:
@@ -188,11 +204,3 @@ def _shrink(source: BinaryIO, size: int, target: str, *, quality: int) -> bytes:
         output = io.BytesIO()
         image.save(output, target, quality=quality, icc_profile=profile, exif=b"")
         return output.getvalue()
-
-
-def _write(path: Path, data: bytes) -> None:
-    """Writes a file so that a reader sees all of it or nothing."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_name(f"{path.name}.partial")
-    partial.write_bytes(data)
-    os.replace(partial, path)

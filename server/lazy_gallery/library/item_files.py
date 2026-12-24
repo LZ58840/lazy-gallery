@@ -9,7 +9,8 @@ A job of an item reads a file outside any transaction. The file or the item can 
 
 job.payload must have "item_id" and "revision". If size, time or revision differ before or after make(),
 the result is thrown away without an error: the next scan sees the change and queues new jobs.
-A MediaError is also saved in items.error, so the page can show it.
+A MediaError is also saved in items.error, so the page can show it. A ProgramStopped is not, because it is
+not a fault of the file.
 """
 
 import sqlite3
@@ -19,7 +20,7 @@ from typing import BinaryIO
 
 from ..db import Database
 from ..jobs import Job
-from ..media.ffmpeg import MediaError
+from ..media.ffmpeg import MediaError, ProgramStopped
 from .source import file_state, open_source
 
 
@@ -87,6 +88,8 @@ def run_item_job[Result](
             return
         try:
             result = make(file, handle)
+        except ProgramStopped:
+            raise
         except MediaError as error:
             message = str(error)
             _save(db, file, lambda connection: _save_error(db, connection, file, message))

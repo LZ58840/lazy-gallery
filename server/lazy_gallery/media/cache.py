@@ -1,6 +1,7 @@
 """The limit for converted videos and display copies, and the sessions that keep them.
 
-Every row of cache_entries owns the folder cache/entry-<id>/. The app deletes nothing else in cache/.
+Every row of cache_entries owns the folder cache/entry-<id>/. A display copy starts as
+cache/display-<item id>-<revision>.partial. The app deletes nothing else in cache/.
 
 "In use" means the bytes on the disk plus
 the part of each reservation that is not written yet, so for one entry the larger of the two numbers.
@@ -17,6 +18,7 @@ entry and ends with the last session, or when the entry is complete. Do not call
 Sizes are bytes. Tests replace the clock and the free space.
 """
 
+import contextlib
 import datetime
 import logging
 import re
@@ -76,6 +78,9 @@ class Cache:
             for folder in self._config.cache.iterdir():
                 if re.fullmatch("entry-[0-9]+", folder.name) and folder.name not in entries:
                     shutil.rmtree(folder, ignore_errors=True)
+                elif re.fullmatch(r"display-[0-9]+-[0-9]+\.partial", folder.name):
+                    with contextlib.suppress(OSError):
+                        folder.unlink()
             for entry in entries.values():
                 folder = entry_folder(self._config, entry["id"])
                 if (

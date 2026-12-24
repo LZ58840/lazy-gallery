@@ -78,8 +78,8 @@ def _save(connection: sqlite3.Connection, file: ItemFile, found: Metadata) -> No
             (file.item_id,),
         ).fetchone()
         taken_at, taken_from = local_time(primary["mtime_ns"]), "mtime"
-    # Before the first probe, the error of a video is from an earlier probe, for example one that took too
-    # long. Every other error can be from the thumbnail, so it stays.
+    # Before the first probe, the error of a video is from an earlier probe, for example when the disk
+    # had a fault. Every other error can be from the thumbnail, so it stays.
     connection.execute(
         """UPDATE items SET width = ?, height = ?, duration_ms = ?, taken_at = ?, taken_from = ?,
              probe_json = ?, error = iif(media_type = 'video' AND probe_json IS NULL, NULL, error)

@@ -54,6 +54,10 @@ class MediaError(Exception):
     """The content of the file cannot be used. The message is for the user."""
 
 
+class ProgramStopped(MediaError):
+    """The program took too long, or a signal ended it, for example for lack of memory. Try again later."""
+
+
 def safe_input(source: str) -> list[str]:
     """The arguments for one source file. Options for the input, such as -ss, come before them."""
     return ["-protocol_whitelist", "file", "-format_whitelist", FORMATS, "-i", source]
@@ -62,15 +66,16 @@ def safe_input(source: str) -> list[str]:
 def run(command: list[str], cancelled: threading.Event, timeout: float, *, background: bool = True) -> bytes:
     """Returns what the program writes to its standard output.
 
-    Raises Cancelled, or MediaError if the program fails or takes too long. The program never outlives
-    this call. Playback uses background=False.
+    Raises Cancelled, MediaError if the program fails, or ProgramStopped if it takes too long or a signal
+    ends it. The program never outlives this call. Playback uses background=False.
     """
     with _started(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
         if background:
             _lower_priority(process.pid)
         output, errors = _communicate(process, command[0], cancelled, time.monotonic() + timeout)
     if process.returncode:
-        raise MediaError(_reason(errors) or f"{command[0]} failed with code {process.returncode}.")
+        kind = ProgramStopped if process.returncode < 0 else MediaError
+        raise kind(_reason(errors) or f"{command[0]} failed with code {process.returncode}.")
     return output
 
 
@@ -170,7 +175,7 @@ def _communicate(
             if cancelled.is_set():
                 raise Cancelled from None
             if time.monotonic() > deadline:
-                raise MediaError(f"{name} took too long.") from None
+                raise ProgramStopped(f"{name} took too long.") from None
 
 
 def _reason(errors: bytes) -> str:

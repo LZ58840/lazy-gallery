@@ -304,6 +304,8 @@ def test_restart(small):
     (small.config.cache / "entry-999").mkdir()
     for name in ("2023", "entry-x", "notes"):
         (small.config.cache / name).mkdir()
+    for name in ("display-5-1.partial", "other.partial"):
+        (small.config.cache / name).touch()
     with small.db.write() as connection:
         connection.execute("UPDATE cache_entries SET bytes = 0 WHERE id = ?", (transcode.entry_id,))
     for _ in range(2):
@@ -318,6 +320,7 @@ def test_restart(small):
         "2023",
         "entry-x",
         "notes",
+        "other.partial",
         MARKER,
     }
     assert not run.exists()

@@ -10,6 +10,8 @@ from PIL import Image
 
 from lazy_gallery.errors import ApiError
 from lazy_gallery.jobs import INTERRUPTED
+from lazy_gallery.library import metadata
+from lazy_gallery.media import ffmpeg, thumbs
 from lazy_gallery.media.thumbs import make_thumb
 
 FIXTURES = Path(os.environ["LG_FIXTURES"])
@@ -268,6 +270,36 @@ def test_picture_that_cannot_be_made(client, library, db, app, run_jobs, monkeyp
     assert client.get(url).status_code == 503
     monkeypatch.setitem(jobs._handlers, "thumb", lambda job: make_thumb(db, app.state.config, job))
     run_jobs(jobs)
+    assert client.get(url).status_code == 200
+
+
+@pytest.mark.parametrize("step", ["probe", "frame"])
+def test_timeout_is_not_a_fault_of_the_video(client, library, db, app, run_jobs, monkeypatch, step):
+    video = library[5]
+    if step == "frame":
+        client.get(f"/api/items/{video}")  # probes it
+        run_jobs(app.state.jobs)
+    runs = []
+
+    def slow(command, real=ffmpeg._started, **options):
+        runs.append(command[0])
+        return real(["sleep", "30"], **options)
+
+    monkeypatch.setattr(ffmpeg, "_started", slow)
+    monkeypatch.setattr(metadata, "PROBE_SECONDS", 0)
+    monkeypatch.setattr(thumbs, "FRAME_SECONDS", 0)
+    url = f"/api/items/{video}/thumb"
+    assert client.get(url).status_code == 503
+    run_jobs(app.state.jobs)
+    assert runs == ["ffprobe" if step == "probe" else "ffmpeg"] * 3
+    answer = client.get(url)
+    assert (answer.status_code, answer.json()["error"]["message"]) == (404, f"{runs[0]} took too long.")
+    assert read(db, "SELECT error FROM items WHERE id = ?", video) == [{"error": None}]
+    monkeypatch.undo()
+    long_ago = datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=61)
+    write(db, "UPDATE jobs SET finished_at = ?", long_ago.isoformat())
+    assert client.get(url).status_code == 503
+    run_jobs(app.state.jobs)
     assert client.get(url).status_code == 200
 
 

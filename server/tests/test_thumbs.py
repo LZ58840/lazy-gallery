@@ -1,6 +1,7 @@
 import dataclasses
 import io
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -41,6 +42,25 @@ def run_kind(db, config, run_jobs):
 def error_of(db, item_id):
     with db.read() as connection:
         return connection.execute("SELECT error FROM items WHERE id = ?", (item_id,)).fetchone()["error"]
+
+
+def partial_files(config):
+    return list(config.home.rglob("*.partial"))
+
+
+@pytest.fixture
+def at_partial_write(monkeypatch):
+    """at_partial_write(action) runs the action each time before a picture is written to its partial file."""
+
+    def install(action):
+        def write_bytes(path, data, real=Path.write_bytes):
+            if path.suffix == ".partial":
+                action()
+            return real(path, data)
+
+        monkeypatch.setattr(Path, "write_bytes", write_bytes)
+
+    return install
 
 
 def looks_like(image, other):
@@ -108,12 +128,14 @@ def test_new_revision_deletes_the_old_thumb(run_kind, add_item, config, db):
     neighbor = thumb_path(config, int(f"{item}1"), 1)
     run_kind("thumb", item)
     neighbor.touch()
+    thumb_path(config, item, 1).with_suffix(".webp.partial").touch()  # left by a crash
     with db.write() as connection:
         connection.execute("UPDATE items SET revision = 2")
     run_kind("thumb", item, revision=1)
     assert not thumb_path(config, item, 2).exists()  # a job for an old revision does nothing
     run_kind("thumb", item, revision=2)
     assert not thumb_path(config, item, 1).exists()
+    assert not partial_files(config)
     assert thumb_path(config, item, 2).exists()
     delete_thumbs(config, item)
     assert [path.name for path in config.thumbs.rglob("*.webp")] == [neighbor.name]
@@ -237,6 +259,54 @@ def test_probe_and_thumb_use_the_same_unchanged_file(run_kind, add_item, config,
     assert not thumb_path(config, item, 1).exists()
 
 
+@pytest.mark.parametrize("kind", ["thumb", "display"])
+def test_slow_disk_does_not_hold_up_other_writes(run_kind, add_item, config, db, at_partial_write, kind):
+    item = add_item(FIXTURES / "photos/photo.tiff")
+    in_time = []
+
+    def add_tag():
+        def write():
+            with db.write() as connection:
+                connection.execute("INSERT INTO tags(name, name_key) VALUES ('a', 'a')")
+
+        thread = threading.Thread(target=write)
+        thread.start()
+        thread.join(5)
+        in_time.append(not thread.is_alive())
+
+    at_partial_write(add_tag)
+    run_kind(kind, item)
+    assert in_time == [True]
+    assert not partial_files(config)
+
+
+@pytest.mark.parametrize("kind", ["thumb", "display"])
+@pytest.mark.parametrize("problem", ["edited", "disk"])
+def test_no_partial_file_is_left(
+    run_kind, add_item, config, db, monkeypatch, at_partial_write, kind, problem
+):
+    item = add_item(FIXTURES / "photos/photo.tiff")
+    writes = []
+
+    def edit():
+        writes.append(kind)
+        if problem == "edited":
+            with db.write() as connection:
+                connection.execute("UPDATE items SET revision = 2")
+
+    def fail(*arguments):
+        raise OSError(5, "Input/output error")
+
+    at_partial_write(edit)
+    if problem == "disk":
+        monkeypatch.setattr(thumbs.os, "replace", fail)
+    run_kind(kind, item)
+    assert len(writes) == (1 if problem == "edited" else 3)
+    assert not partial_files(config)
+    with db.read() as connection:
+        assert connection.execute("SELECT count(*) FROM cache_entries").fetchone()[0] == 0
+
+
 def test_display_copy_obeys_the_cache_limit(run_kind, add_item, config, db):
     first, second = (add_item(FIXTURES / "photos/photo.tiff", name) for name in ("1.tiff", "2.tiff"))
     run_kind("display", first)
@@ -256,7 +326,7 @@ def test_display_copy_obeys_the_cache_limit(run_kind, add_item, config, db):
 
 
 def test_error_goes_away_when_a_later_attempt_succeeds(run_kind, add_item, config, db, monkeypatch):
-    problems = [MediaError("ffmpeg took too long.")]
+    problems = [MediaError("Input/output error")]
 
     def slow(*arguments, real=thumbs.run):
         if problems:

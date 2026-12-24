@@ -16,7 +16,7 @@ from lazy_gallery.jobs import Cancelled, Jobs
 from lazy_gallery.library import metadata
 from lazy_gallery.library.metadata import original_type, photo_metadata, probe_item, probe_video, remux_type
 from lazy_gallery.library.source import ffmpeg_input
-from lazy_gallery.media.ffmpeg import MediaError, run, safe_input
+from lazy_gallery.media.ffmpeg import MediaError, ProgramStopped, run, safe_input
 
 FIXTURES = Path(os.environ["LG_FIXTURES"])
 
@@ -303,9 +303,17 @@ def test_run_stops_the_program():
     started = time.monotonic()
     with pytest.raises(Cancelled):
         run(["sleep", "30"], cancelled, 30)
-    with pytest.raises(MediaError, match="too long"):
+    with pytest.raises(ProgramStopped, match="too long"):
         run(["sleep", "30"], threading.Event(), 0.1)
     assert time.monotonic() - started < 5
+
+
+def test_only_a_signal_is_not_a_fault_of_the_file():
+    with pytest.raises(ProgramStopped):
+        run(["bash", "-c", "kill -KILL $$"], threading.Event(), 10)
+    with pytest.raises(MediaError) as error:
+        run(["bash", "-c", "exit 1"], threading.Event(), 10)
+    assert error.type is MediaError
 
 
 def test_background_program_has_low_priority():
@@ -321,7 +329,7 @@ def test_local_time(zone):
 
 
 def test_error_goes_away_when_a_later_attempt_succeeds(db, probe, monkeypatch):
-    problems = [MediaError("ffprobe took too long.")]
+    problems = [MediaError("Input/output error")]
 
     def slow(*arguments, real=probe_video):
         if problems:
