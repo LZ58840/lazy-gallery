@@ -7,10 +7,13 @@
     onready?: () => void
     /** The server cannot make this image. */
     onfailed?: () => void
+    /** Why the image has to wait for room on the server. Empty: it does not wait for that now. */
+    onwait?: (message: string) => void
   }
-  let { src, alt, onready, onfailed }: Props = $props()
+  let { src, alt, onready, onfailed, onwait }: Props = $props()
 
   const RETRY_MS = 2000
+  const NO_ROOM_RETRY_MS = 10_000
   let attempt = $state(0)
   let ready = $state(false)
   let retry: AbortController | undefined
@@ -20,7 +23,7 @@
     retry?.abort()
     const { signal } = (retry = new AbortController())
     for (;;) {
-      const state = document.hidden ? 'later' : await probeImage(src, signal)
+      const state = document.hidden ? null : await probeImage(src, signal) // hidden: ask nothing
       if (signal.aborted) return
       if (state === 'failed') return onfailed?.()
       if (state === 'ready') {
@@ -29,7 +32,9 @@
         attempt += 1
         return
       }
-      await new Promise((done) => setTimeout(done, RETRY_MS))
+      const noRoom = typeof state === 'object' ? state?.noRoom : undefined
+      if (state) onwait?.(noRoom ?? '')
+      await new Promise((done) => setTimeout(done, noRoom === undefined ? RETRY_MS : NO_ROOM_RETRY_MS))
       if (signal.aborted) return
     }
   }

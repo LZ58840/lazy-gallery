@@ -86,7 +86,7 @@
   />
   {#if text.trim() && !options.length && $tags}
     <p class="muted" role="status">
-      {exclude.some((name) => name.toLowerCase() === text.trim().toLowerCase()) ? 'This tag is already there.' : 'No tag has this name.'}
+      {exclude.some((name) => tagKey(name) === tagKey(text)) ? 'This tag is already there.' : 'No tag has this name.'}
     </p>
   {/if}
   <!-- The keyboard uses the list from the field, as the pattern for a combobox says. -->

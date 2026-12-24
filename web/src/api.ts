@@ -185,10 +185,8 @@ async function send<T>(method: string, path: string, body?: unknown, signal?: Ab
           if (response.ok) throw reason // the connection broke off, or the page is closing
         })
   if (response.ok) return answer as T
-  // The security checks of the server send {detail} instead of {error}.
-  const { error, detail } = (answer ?? {}) as { error?: { code: string; message: string }; detail?: unknown }
-  const message = error?.message ?? (typeof detail === 'string' ? detail : `The server answered ${response.status}.`)
-  throw new ApiError(response.status, error?.code ?? 'unknown', message)
+  const { error } = (answer ?? {}) as { error?: { code: string; message: string } }
+  throw new ApiError(response.status, error?.code ?? 'unknown', error?.message ?? `The server answered ${response.status}.`)
 }
 
 // These keys select a page, not a view. In the address of the page they must have no effect.
@@ -281,16 +279,20 @@ export async function getServerFolders(path: string | null): Promise<FolderListi
   return { ...listing, path: path === null ? null : listing.path }
 }
 
-export type ImageState = 'ready' | 'later' | 'failed'
+/** `noRoom` is the sentence of the server: it cannot make the image before there is room again. */
+export type ImageState = 'ready' | 'later' | 'failed' | { noRoom: string }
 
 /** Asks why an image did not load. After 'ready', the image is in the browser cache. */
 export async function probeImage(url: string, signal?: AbortSignal): Promise<ImageState> {
   try {
     const response = await fetch(url, { signal })
+    if (response.status === 503) {
+      const { error } = (await response.json()) as { error?: { code: string; message: string } }
+      return error?.code === 'no_room' ? { noRoom: error.message } : 'later'
+    }
     await response.arrayBuffer()
-    if (response.ok) return 'ready'
-    return response.status === 503 ? 'later' : 'failed'
+    return response.ok ? 'ready' : 'failed'
   } catch {
-    return 'later' // no connection
+    return 'later' // no connection, or no readable answer
   }
 }

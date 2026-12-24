@@ -10,6 +10,8 @@
     probe: 'Dates and sizes',
     thumb: 'Previews',
     display: 'Large previews',
+    remux: 'Repackaged videos',
+    hls: 'Converted videos',
     backup: 'Backup of the database',
   }
 

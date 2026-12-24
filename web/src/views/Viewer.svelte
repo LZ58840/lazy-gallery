@@ -19,6 +19,7 @@
   let details = $state(false)
   let ready = $state('') // the address of the photo that is loaded
   let failed = $state('') // the address of the media that cannot be shown
+  let waiting = $state({ source: '', message: '' }) // a photo that waits for room on the server
 
   /** Items next to this one, loaded early. */
   let near = new Map<number, Promise<ItemDetails>>()
@@ -226,8 +227,17 @@
           {:else}
             {#if ready !== source}<div class="layer soft"><MediaImage src={thumbUrl(item)} alt="" /></div>{/if}
             <div class="layer">
-              <MediaImage src={source} alt={item.name} onready={() => (ready = source)} onfailed={() => (failed = source)} />
+              <MediaImage
+                src={source}
+                alt={item.name}
+                onready={() => (ready = source)}
+                onfailed={() => (failed = source)}
+                onwait={(message) => (waiting = { source, message })}
+              />
             </div>
+            {#if ready !== source && waiting.source === source && waiting.message}
+              <p class="message dim" role="status">{waiting.message}</p>
+            {/if}
           {/if}
         </div>
       {/key}
@@ -355,6 +365,9 @@
   }
   .soft {
     filter: blur(6px);
+  }
+  .dim {
+    background: rgb(0 0 0 / 0.65);
   }
   /* The arrows are at both sides. */
   .message {

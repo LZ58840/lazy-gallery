@@ -179,6 +179,28 @@ test.describe('with touch', () => {
   })
 })
 
+test('a long press with a pen selects, one with the mouse does not', async ({ page, gallery }) => {
+  gallery.photos('one', 3)
+  await gallery.add('one')
+  await page.goto(gallery.url)
+  const link = tile(page, '0001.jpg')
+  const box = (await link.boundingBox())!
+  const at = { clientX: box.x + 30, clientY: box.y + 60, isPrimary: true, bubbles: true }
+  await link.dispatchEvent('pointerdown', { ...at, pointerType: 'mouse' })
+  await page.waitForTimeout(600)
+  expect(await checked(page)).toBe(0)
+  await link.dispatchEvent('pointerup', { ...at, pointerType: 'mouse' })
+
+  await link.dispatchEvent('pointerdown', { ...at, pointerType: 'pen' })
+  await expect(bar(page)).toContainText('1 selected')
+  // The long press must not open the menu of the browser.
+  expect(await link.evaluate((node) => node.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))).toBe(false)
+  await link.dispatchEvent('pointerup', { ...at, pointerType: 'pen' })
+  await link.dispatchEvent('click')
+  await expect(bar(page)).toContainText('1 selected')
+  await expect(page).toHaveURL(`${gallery.url}/`)
+})
+
 test('Enter and the button take exactly the name that is typed', async ({ page, gallery }) => {
   gallery.photos('one', 2)
   await gallery.add('one')

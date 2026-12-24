@@ -20,7 +20,7 @@
   }
   let { item, search, month, tabStop, onfocus, selected, selecting, onselect }: Props = $props()
 
-  // A long press with a finger selects. A scroll or a second finger ends it.
+  // A long press with a finger or a pen selects. A scroll or a second finger ends it.
   const LONG_PRESS_MS = 450
   const MOVED_PX = 10
   let press: ReturnType<typeof setTimeout> | undefined
@@ -31,7 +31,7 @@
 
   function down(event: PointerEvent) {
     release()
-    touching = event.pointerType === 'touch'
+    touching = event.pointerType === 'touch' || event.pointerType === 'pen'
     selectedByPress = false
     if (!touching || !event.isPrimary) return
     at = [event.clientX, event.clientY]
@@ -154,7 +154,7 @@
     background: var(--accent);
     color: var(--on-accent);
   }
-  /* A finger has the long press first. Otherwise a tap near the corner would select by accident. */
+  /* A finger or a pen has the long press first. Otherwise a tap near the corner would select by accident. */
   .tile:not(.selecting) button {
     display: none;
   }

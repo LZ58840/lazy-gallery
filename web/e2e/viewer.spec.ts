@@ -195,3 +195,25 @@ test('an unknown item says so', async ({ page, gallery }) => {
   await page.keyboard.press('Escape')
   await expect(page.getByRole('link', { name: 'a.jpg,' })).toBeVisible()
 })
+
+test('a photo without room on the server says why, and appears later', async ({ page, gallery }) => {
+  gallery.photos('one', 1)
+  await gallery.add('one')
+  const message = 'There is no room for the large preview.'
+  let room = false
+  let asked = 0
+  await page.route(/\/api\/items\/\d+\/(display|original)/, async (route) => {
+    if (room) return route.continue()
+    asked += 1
+    await route.fulfill({ status: 503, headers: { 'Retry-After': '30' }, json: { error: { code: 'no_room', message } } })
+  })
+  await page.goto(`${gallery.url}/item/${await gallery.id('0000.jpg')}`)
+  const viewer = page.getByRole('dialog', { name: '0000.jpg' })
+  await expect(viewer.getByRole('status')).toHaveText(message)
+  const before = asked
+  await page.waitForTimeout(5000) // not every 2 seconds
+  expect(asked).toBe(before)
+  room = true
+  await expect(viewer.getByRole('img', { name: '0000.jpg' })).toHaveClass(/ready/, { timeout: 15_000 })
+  await expect(viewer.getByRole('status')).toHaveCount(0)
+})
